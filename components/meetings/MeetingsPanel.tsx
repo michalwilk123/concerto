@@ -3,6 +3,7 @@
 import { Video } from "lucide-react";
 import { useEffect, useState } from "react";
 import { CreateMeetingModal } from "@/components/CreateMeetingModal";
+import { MANAGE_TABLE_MAX_WIDTH, MANAGE_TABLE_MIN_WIDTH } from "@/components/manage/table-layout";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup, type ButtonGroupItem } from "@/components/ui/button-group";
 import { DataTableShell } from "@/components/ui/data-table-shell";
@@ -18,12 +19,9 @@ import {
 import { Typography } from "@/components/ui/typography";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useRouter } from "@/i18n/navigation";
+import { meetingsApi } from "@/lib/api-client";
 import { useMeetingsStore } from "@/stores/meetings-store";
 import type { Meeting } from "@/types/meeting";
-import {
-  MANAGE_TABLE_MAX_WIDTH,
-  MANAGE_TABLE_MIN_WIDTH,
-} from "@/components/manage/table-layout";
 
 // Column tracks sum to 920 so the table lines up with the manage tables
 // (920 + 40px padding === MANAGE_TABLE_MIN_WIDTH). The two setting selects only
@@ -63,7 +61,8 @@ export function MeetingsPanel({
   isPrivileged = true,
 }: MeetingsPanelProps) {
   const router = useRouter();
-  const { meetings, isLoading, fetchMeetings, patchMeeting, deleteMeeting } = useMeetingsStore();
+  const { meetings, isLoading, fetchMeetings, addMeeting, patchMeeting, deleteMeeting } =
+    useMeetingsStore();
   const { t } = useTranslation();
   const [showCreateMeeting, setShowCreateMeeting] = useState(false);
   const [actionError, setActionError] = useState("");
@@ -85,7 +84,15 @@ export function MeetingsPanel({
       <CreateMeetingModal
         open={showCreateMeeting}
         onClose={() => setShowCreateMeeting(false)}
-        onCreated={() => fetchMeetings(groupId)}
+        onCreated={async (meetingId) => {
+          // Fetch just the created row instead of refetching the whole list.
+          try {
+            const created = await meetingsApi.get(meetingId);
+            if (created.groupId === groupId) addMeeting(created);
+          } catch {
+            fetchMeetings(groupId);
+          }
+        }}
       />
 
       <div

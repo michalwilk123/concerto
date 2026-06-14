@@ -3,6 +3,7 @@ export interface Group {
   name: string;
   isDefault?: boolean;
   createdAt: string;
+  memberCount?: number;
 }
 
 export interface GroupMember {

@@ -89,17 +89,7 @@ export function GroupsTable({ openModal, refreshKey }: GroupsTableProps) {
     setError(null);
     try {
       const gs = await groupsApi.list();
-      const withCounts = await Promise.all(
-        gs.map(async (g) => {
-          try {
-            const members = await groupsApi.getMembers(g.id);
-            return { ...g, memberCount: members.length };
-          } catch {
-            return { ...g, memberCount: 0 };
-          }
-        }),
-      );
-      setGroups(withCounts);
+      setGroups(gs.map((g) => ({ ...g, memberCount: g.memberCount ?? 0 })));
     } catch (e) {
       setError(e instanceof Error ? e.message : t("groups.loadFailed"));
     }

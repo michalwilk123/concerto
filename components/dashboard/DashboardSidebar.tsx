@@ -2,6 +2,7 @@
 
 import { FolderOpen, HardDrive, Languages, Music, Smartphone } from "lucide-react";
 import { useEffect, useState } from "react";
+import { ButtonGroup, type ButtonGroupItem } from "@/components/ui/button-group";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import {
   Select,
@@ -10,12 +11,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { ButtonGroup, type ButtonGroupItem } from "@/components/ui/button-group";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useRouter } from "@/i18n/navigation";
-import { groupsApi } from "@/lib/api-client";
 import { useSession } from "@/lib/auth-client";
 import { buildDashboardUrl, type DashboardTab } from "@/lib/dashboard-url";
+import { listGroupsCached } from "@/lib/groups-cache";
 import { logger } from "@/lib/logger";
 import { useFileManagerStore } from "@/stores/file-manager-store";
 import type { Group } from "@/types/group";
@@ -44,8 +44,7 @@ export function DashboardSidebar({
 
   useEffect(() => {
     if (!session) return;
-    groupsApi
-      .list()
+    listGroupsCached()
       .then(setGroups)
       .catch((error) => {
         logger.warn("[dashboard-sidebar] failed to load groups", error);

@@ -27,13 +27,13 @@ export const useGroupsStore = create<GroupsState>((set, get) => ({
       const groups = await groupsApi.list();
       const current = get().selectedGroupId;
       const selectedGroupId =
-        current && groups.some((g) => g.id === current)
-          ? current
-          : groups[0]?.id ?? null;
+        current && groups.some((g) => g.id === current) ? current : (groups[0]?.id ?? null);
       set({ groups, selectedGroupId, isLoading: false });
 
       if (selectedGroupId) {
-        await useMeetingsStore.getState().fetchMeetings(selectedGroupId);
+        // Fire-and-forget: meetings load in the background with their own
+        // isLoading/error state, so the groups UI isn't blocked on them.
+        void useMeetingsStore.getState().fetchMeetings(selectedGroupId);
       } else {
         useMeetingsStore.getState().clearMeetings();
       }
@@ -45,6 +45,6 @@ export const useGroupsStore = create<GroupsState>((set, get) => ({
   selectGroup: async (id: string) => {
     if (get().selectedGroupId === id) return;
     set({ selectedGroupId: id });
-    await useMeetingsStore.getState().fetchMeetings(id);
+    void useMeetingsStore.getState().fetchMeetings(id);
   },
 }));

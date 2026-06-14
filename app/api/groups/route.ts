@@ -1,9 +1,11 @@
-import { eq } from "drizzle-orm";
+import { eq, getTableColumns, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { group, groupMember } from "@/db/schema";
 import { requireAdmin, requireAuth } from "@/lib/auth-helpers";
+
+const memberCount = sql<number>`(select count(*)::int from ${groupMember} where ${groupMember.groupId} = ${group.id})`;
 
 export async function GET() {
   const { error, session } = await requireAuth();
@@ -11,18 +13,18 @@ export async function GET() {
 
   // Admin sees all groups
   if (session.user.role === "admin") {
-    const groups = await db.select().from(group);
+    const groups = await db.select({ ...getTableColumns(group), memberCount }).from(group);
     return NextResponse.json(groups);
   }
 
   // Regular users see only their groups
   const memberships = await db
-    .select({ group })
+    .select({ ...getTableColumns(group), memberCount })
     .from(groupMember)
     .innerJoin(group, eq(groupMember.groupId, group.id))
     .where(eq(groupMember.userId, session.user.id));
 
-  return NextResponse.json(memberships.map((m) => m.group));
+  return NextResponse.json(memberships);
 }
 
 export async function POST(req: NextRequest) {

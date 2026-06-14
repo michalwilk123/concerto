@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import * as SecureStore from "expo-secure-store";
 import { BASE_URL } from "@/lib/base-url";
+import { useGroupsStore } from "@/stores/groups-store";
+import { useMeetingsStore } from "@/stores/meetings-store";
 
 const TOKEN_KEY = "auth_token";
 
@@ -13,6 +15,8 @@ interface User {
   id: string;
   name: string;
   email: string;
+  // Global role from better-auth's admin plugin (get-session returns it).
+  role?: "admin" | "teacher" | "student";
 }
 
 interface AuthState {
@@ -30,12 +34,12 @@ interface AuthState {
   clearError: () => void;
 }
 
-async function syncAppData(user: User | null) {
-  const [{ useGroupsStore }, { useMeetingsStore }] = await Promise.all([
-    import("./groups-store"),
-    import("./meetings-store"),
-  ]);
-
+// NOTE: import these stores statically, not via `await import(...)`. A dynamic
+// import here makes Metro lazily bundle the store modules on first call, which
+// added ~12s to the very first group load in dev. The auth-store ↔ groups-store
+// cycle is safe because the bindings are only used inside this function (runtime),
+// never at module-evaluation time.
+function syncAppData(user: User | null) {
   if (user) {
     void useGroupsStore.getState().fetchGroups();
     return;

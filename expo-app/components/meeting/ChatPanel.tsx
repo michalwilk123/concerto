@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AppState,
   FlatList,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   StyleSheet,
@@ -10,12 +9,12 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { colors, spacing, radius } from "@/constants/theme";
-import { meetingsApi, BASE_URL } from "@/lib/api";
-import { useAuthStore } from "@/stores/auth-store";
-import { Typography } from "@/components/ui/Typography";
 import { Button } from "@/components/ui/Button";
+import { Typography } from "@/components/ui/Typography";
+import { colors, radius, spacing } from "@/constants/theme";
+import { BASE_URL, meetingsApi } from "@/lib/api";
 import type { ChatMessage } from "@/lib/types";
+import { useAuthStore } from "@/stores/auth-store";
 
 const EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "👏"];
 const WS_RECONNECT_DELAY = 1200;
@@ -38,12 +37,15 @@ export function ChatPanel({ meetingId, authToken }: ChatPanelProps) {
 
   // Load chat history
   useEffect(() => {
-    meetingsApi.chatHistory(meetingId).then((history) => {
-      if (mountedRef.current) {
-        setMessages(history);
-        setTimeout(() => listRef.current?.scrollToEnd({ animated: false }), 100);
-      }
-    }).catch(() => {});
+    meetingsApi
+      .chatHistory(meetingId)
+      .then((history) => {
+        if (mountedRef.current) {
+          setMessages(history);
+          setTimeout(() => listRef.current?.scrollToEnd({ animated: false }), 100);
+        }
+      })
+      .catch(() => {});
   }, [meetingId]);
 
   // WebSocket connection
@@ -53,7 +55,7 @@ export function ChatPanel({ meetingId, authToken }: ChatPanelProps) {
     const wsProtocol = BASE_URL.startsWith("https") ? "wss" : "ws";
     const wsHost = BASE_URL.replace(/^https?:\/\//, "");
     const ws = new WebSocket(
-      `${wsProtocol}://${wsHost}/ws/chat?token=${encodeURIComponent(authToken)}`
+      `${wsProtocol}://${wsHost}/ws/chat?token=${encodeURIComponent(authToken)}`,
     );
 
     ws.onopen = () => {
@@ -66,9 +68,7 @@ export function ChatPanel({ meetingId, authToken }: ChatPanelProps) {
 
         if (data.type === "reaction_update") {
           setMessages((prev) =>
-            prev.map((m) =>
-              m.id === data.messageId ? { ...m, reactions: data.reactions } : m
-            )
+            prev.map((m) => (m.id === data.messageId ? { ...m, reactions: data.reactions } : m)),
           );
           return;
         }
@@ -119,20 +119,42 @@ export function ChatPanel({ meetingId, authToken }: ChatPanelProps) {
     if (!text || sending) return;
     setSending(true);
     setInput("");
+    // Optimistic: show the message immediately, swap in the server copy (or
+    // the websocket echo, whichever lands first) once the POST resolves.
+    const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const optimistic: ChatMessage = {
+      id: tempId,
+      content: text,
+      senderId: user?.id ?? "",
+      senderName: user?.name ?? "",
+      groupId: "",
+      meetingId,
+      reactions: [],
+      createdAt: new Date().toISOString(),
+    };
+    setMessages((prev) => [...prev, optimistic]);
+    setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
     try {
-      await meetingsApi.sendChat(meetingId, text);
-    } catch {}
+      const created = await meetingsApi.sendChat(meetingId, text);
+      setMessages((prev) =>
+        prev.some((m) => m.id === created.id)
+          ? prev.filter((m) => m.id !== tempId)
+          : prev.map((m) => (m.id === tempId ? created : m)),
+      );
+    } catch {
+      setMessages((prev) => prev.filter((m) => m.id !== tempId));
+      setInput(text);
+    }
     setSending(false);
   };
 
   const handleReaction = async (messageId: string, emoji: string) => {
     setReactionTarget(null);
+    if (messageId.startsWith("temp-")) return;
     try {
       const result = await meetingsApi.toggleReaction(messageId, emoji);
       setMessages((prev) =>
-        prev.map((m) =>
-          m.id === messageId ? { ...m, reactions: result.reactions } : m
-        )
+        prev.map((m) => (m.id === messageId ? { ...m, reactions: result.reactions } : m)),
       );
     } catch {}
   };
@@ -153,11 +175,7 @@ export function ChatPanel({ meetingId, authToken }: ChatPanelProps) {
           style={[styles.messageBubble, own ? styles.ownBubble : styles.otherBubble]}
         >
           {!own && (
-            <Typography
-              variant="bodySm"
-              weight="semibold"
-              style={styles.senderName}
-            >
+            <Typography variant="bodySm" weight="semibold" style={styles.senderName}>
               {item.senderName}
             </Typography>
           )}
@@ -201,25 +219,20 @@ export function ChatPanel({ meetingId, authToken }: ChatPanelProps) {
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-      keyboardVerticalOffset={0}
-    >
+    // Keyboard avoidance is handled by the screen-level KeyboardAvoidingView so
+    // the nav header / back bar / tab bar above this panel are accounted for in
+    // the offset. A KAV here (nested below those bars) would mis-measure and let
+    // the keyboard overlap the input.
+    <View style={styles.container}>
       {/* Dismiss reaction picker on tap */}
-      <Pressable
-        style={styles.listContainer}
-        onPress={() => setReactionTarget(null)}
-      >
+      <Pressable style={styles.listContainer} onPress={() => setReactionTarget(null)}>
         <FlatList
           ref={listRef}
           data={messages}
           keyExtractor={(m) => m.id}
           renderItem={renderMessage}
           contentContainerStyle={styles.listContent}
-          onContentSizeChange={() =>
-            listRef.current?.scrollToEnd({ animated: false })
-          }
+          onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
         />
       </Pressable>
 
@@ -244,7 +257,7 @@ export function ChatPanel({ meetingId, authToken }: ChatPanelProps) {
           disabled={!input.trim() || sending}
         />
       </View>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 

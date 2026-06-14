@@ -4,9 +4,9 @@ import { useEffect, useState } from "react";
 import { LoadingIndicator } from "@/components/ui/loading-state";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useRouter } from "@/i18n/navigation";
-import { groupsApi } from "@/lib/api-client";
 import { useSession } from "@/lib/auth-client";
 import { buildDashboardUrl } from "@/lib/dashboard-url";
+import { listGroupsCached } from "@/lib/groups-cache";
 import { logger } from "@/lib/logger";
 
 export default function DashboardRedirectPage() {
@@ -23,8 +23,7 @@ export default function DashboardRedirectPage() {
       return;
     }
 
-    groupsApi
-      .list()
+    listGroupsCached()
       .then((groups) => {
         if (groups.length > 0) {
           router.replace(buildDashboardUrl(groups[0].id));

@@ -1,12 +1,15 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
   FlatList,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   StyleSheet,
   View,
   ActivityIndicator,
   Alert,
 } from "react-native";
+import { useHeaderHeight } from "@react-navigation/elements";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { File as ExpoFile, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
@@ -16,7 +19,6 @@ import { useAuthStore } from "@/stores/auth-store";
 import { ChatPanel } from "@/components/meeting/ChatPanel";
 import { Tabs } from "@/components/ui/Tabs";
 import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
 import { Typography } from "@/components/ui/Typography";
 import type { FileWithUrl } from "@/lib/types";
 
@@ -49,6 +51,7 @@ export default function MeetingDetailScreen() {
   }>();
   const router = useRouter();
   const token = useAuthStore((s) => s.token);
+  const headerHeight = useHeaderHeight();
 
   const [activeTab, setActiveTab] = useState<Tab>("details");
   const [files, setFiles] = useState<FileWithUrl[]>([]);
@@ -118,7 +121,11 @@ export default function MeetingDetailScreen() {
   ];
 
   return (
-    <View style={styles.container}>
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      keyboardVerticalOffset={headerHeight}
+    >
       <View style={styles.backBar}>
         <Button
           title="Back"
@@ -127,6 +134,13 @@ export default function MeetingDetailScreen() {
           size="sm"
           iconStart={"‹"}
         />
+        <Typography
+          variant="titleMd"
+          numberOfLines={1}
+          style={styles.backBarTitle}
+        >
+          {meetingName}
+        </Typography>
       </View>
 
       {/* Tab bar */}
@@ -142,10 +156,6 @@ export default function MeetingDetailScreen() {
       {/* Tab content */}
       {activeTab === "details" && (
         <View style={styles.detailsContainer}>
-          <Card padding="lg" style={styles.detailCard}>
-            <Typography variant="titleLg">{meetingName}</Typography>
-          </Card>
-
           <Button
             title="Join Meeting"
             onPress={handleJoinMeeting}
@@ -212,7 +222,7 @@ export default function MeetingDetailScreen() {
           )}
         </View>
       )}
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -234,6 +244,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.sm,
     flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
+  },
+  backBarTitle: {
+    flexShrink: 1,
+    marginRight: spacing.sm,
   },
 
   // Tab bar
@@ -246,9 +262,6 @@ const styles = StyleSheet.create({
   detailsContainer: {
     flex: 1,
     paddingHorizontal: spacing.lg,
-  },
-  detailCard: {
-    marginBottom: spacing.xl,
   },
 
   // Files tab

@@ -91,14 +91,17 @@ export function ManageMembersModal({ group, onClose }: ManageMembersModalProps) 
     };
   }, [search, members]);
 
-  const handleAddMember = async (userId: string) => {
+  const handleAddMember = async (user: { id: string; name: string; email: string }) => {
     if (!group) return;
-    setAddingUserId(userId);
+    setAddingUserId(user.id);
     try {
-      await groupsApi.addMember(group.id, { userId, role: addRole });
+      const inserted = await groupsApi.addMember(group.id, { userId: user.id, role: addRole });
+      setMembers((prev) => [
+        ...(prev ?? []).filter((m) => m.userId !== inserted.userId),
+        { ...inserted, userName: user.name, userEmail: user.email },
+      ]);
       setSearch("");
       setSearchResults([]);
-      fetchMembers();
     } catch (e) {
       setError(e instanceof Error ? e.message : t("groupMembers.addFailed"));
     } finally {
@@ -110,7 +113,7 @@ export function ManageMembersModal({ group, onClose }: ManageMembersModalProps) 
     if (!group) return;
     try {
       await groupsApi.removeMember(group.id, userId);
-      fetchMembers();
+      setMembers((prev) => (prev ?? []).filter((m) => m.userId !== userId));
     } catch (e) {
       setError(e instanceof Error ? e.message : t("groupMembers.removeFailed"));
     }
@@ -264,7 +267,7 @@ export function ManageMembersModal({ group, onClose }: ManageMembersModalProps) 
                                 label: t("groupMembers.add"),
                                 icon: <Plus size={13} />,
                                 quiet: true,
-                                onClick: () => handleAddMember(u.id),
+                                onClick: () => handleAddMember(u),
                                 loading: addingUserId === u.id,
                               },
                             ]}

@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  PermissionsAndroid,
+  Platform,
   StyleSheet,
   View,
 } from "react-native";
@@ -16,13 +18,54 @@ import type { MobileMeetingJoinResponse, StatusPollResponse } from "@/lib/types"
 
 type MeetingPhase =
   | "joining"
+  | "requesting_permissions"
   | "waiting_for_host"
   | "waiting_for_approval"
   | "ready"
   | "error";
 
+async function hasNativeMediaPermissions(): Promise<boolean> {
+  if (Platform.OS !== "android") return true;
+
+  const [cameraGranted, micGranted] = await Promise.all([
+    PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.CAMERA),
+    PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO),
+  ]);
+
+  return cameraGranted && micGranted;
+}
+
+async function requestNativeMediaPermissions(): Promise<string | null> {
+  if (Platform.OS !== "android") return null;
+
+  const result = await PermissionsAndroid.requestMultiple([
+    PermissionsAndroid.PERMISSIONS.CAMERA,
+    PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+  ]);
+
+  const cameraStatus = result[PermissionsAndroid.PERMISSIONS.CAMERA];
+  const micStatus = result[PermissionsAndroid.PERMISSIONS.RECORD_AUDIO];
+  const cameraGranted = cameraStatus === PermissionsAndroid.RESULTS.GRANTED;
+  const micGranted = micStatus === PermissionsAndroid.RESULTS.GRANTED;
+
+  if (cameraStatus === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN ||
+      micStatus === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) {
+    return "Camera and microphone are blocked. Enable them in the system settings for Expo Go.";
+  }
+
+  if (!cameraGranted || !micGranted) {
+    return "Camera and microphone permissions are required before joining the meeting.";
+  }
+
+  return null;
+}
+
 export default function MeetingWebViewScreen() {
-  const { meetingId } = useLocalSearchParams<{ meetingId: string }>();
+  const { meetingId, meetingName } = useLocalSearchParams<{
+    meetingId: string;
+    meetingName: string;
+  }>();
+  const meetingTitle = meetingName?.trim() || "Meeting";
   const router = useRouter();
   const user = useAuthStore((s) => s.user);
   const token = useAuthStore((s) => s.token);
@@ -36,14 +79,6 @@ export default function MeetingWebViewScreen() {
 
   const applyJoinResult = useCallback(
     (result: MobileMeetingJoinResponse | StatusPollResponse) => {
-      console.log("[mobile meeting] join result", {
-        meetingId,
-        status: result.status,
-        hasToken: Boolean(result.token),
-        role: result.role,
-        groupId: result.groupId,
-      });
-
       if (result.status === "joined" || result.status === "approved") {
         const nextToken = result.token ?? null;
         const nextGroupId = result.groupId ?? null;
@@ -59,7 +94,7 @@ export default function MeetingWebViewScreen() {
         setGroupId(nextGroupId);
         setError(null);
         setDebugDetails(null);
-        setPhase("ready");
+        setPhase("requesting_permissions");
         return;
       }
 
@@ -91,13 +126,6 @@ export default function MeetingWebViewScreen() {
   );
 
   const joinMeeting = useCallback(async () => {
-    console.log("[mobile meeting] join start", {
-      meetingId,
-      baseUrl: BASE_URL,
-      hasToken: Boolean(token),
-      participantName,
-    });
-
     if (!meetingId) {
       setError("Meeting ID is missing.");
       setDebugDetails("Route params did not include meetingId.");
@@ -139,6 +167,53 @@ export default function MeetingWebViewScreen() {
   useEffect(() => {
     void joinMeeting();
   }, [joinMeeting]);
+
+  useEffect(() => {
+    if (phase !== "requesting_permissions") return;
+
+    let cancelled = false;
+
+    const run = async () => {
+      try {
+        const hasPermissions = await hasNativeMediaPermissions();
+        if (cancelled) return;
+        if (hasPermissions) setPhase("ready");
+      } catch (permissionError) {
+        if (cancelled) return;
+        console.error("[mobile meeting] native media permission check failed", permissionError);
+      }
+    };
+
+    void run();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [phase]);
+
+  const requestMediaPermissionsFromUser = useCallback(async () => {
+    setError(null);
+    setDebugDetails(null);
+
+    try {
+      const permissionError = await requestNativeMediaPermissions();
+      if (permissionError) {
+        setError(permissionError);
+        setDebugDetails("Native Android CAMERA or RECORD_AUDIO permission denied.");
+        return;
+      }
+
+      setPhase("ready");
+    } catch (permissionError) {
+      const message =
+        permissionError instanceof Error
+          ? permissionError.message
+          : "Failed to request camera and microphone permissions.";
+      console.error("[mobile meeting] native media permission request failed", permissionError);
+      setError(message);
+      setDebugDetails("PermissionsAndroid.requestMultiple failed.");
+    }
+  }, []);
 
   useEffect(() => {
     if (
@@ -187,12 +262,35 @@ export default function MeetingWebViewScreen() {
     return `${BASE_URL}/meet/${encodeURIComponent(meetingId)}#${hashParams.toString()}`;
   }, [groupId, meetingId, participantName, role, roomToken]);
 
+  // The web meeting UI navigates to /lobby when the user leaves (the in-meeting
+  // "Leave" control), when the meeting ends, or when they're kicked. In the
+  // mobile shell that should pop back to the native meeting screen instead of
+  // rendering the web lobby inside the WebView. Returning false also cancels the
+  // navigation so the lobby page never flashes (iOS).
+  const leavingRef = useRef(false);
+  const handleWebNavigation = useCallback(
+    (url: string): boolean => {
+      if (/\/lobby(\/|\?|#|$)/.test(url)) {
+        if (!leavingRef.current) {
+          leavingRef.current = true;
+          router.back();
+        }
+        return false;
+      }
+      return true;
+    },
+    [router],
+  );
+
   if (phase !== "ready" || !meetingUrl) {
     return (
       <SafeAreaView style={styles.stateScreen}>
         <View style={styles.topBar}>
-          <Typography variant="titleLg" style={styles.logo}>
+          <Typography variant="overline" tone="tertiary">
             Concerto
+          </Typography>
+          <Typography variant="titleLg" numberOfLines={1} style={styles.topBarMeeting}>
+            {meetingTitle}
           </Typography>
         </View>
         <View style={styles.stateBody}>
@@ -202,6 +300,8 @@ export default function MeetingWebViewScreen() {
               ? "Waiting for the host"
               : phase === "waiting_for_approval"
                 ? "Waiting for approval"
+                : phase === "requesting_permissions"
+                  ? "Checking media permissions"
                 : phase === "error"
                   ? "Could not open the meeting"
                   : "Joining meeting"}
@@ -211,12 +311,23 @@ export default function MeetingWebViewScreen() {
               ? "The meeting room will open as soon as a teacher joins."
               : phase === "waiting_for_approval"
                 ? "Your request is pending approval."
-                : error ?? "Preparing the meeting room and media access."}
+                : phase === "requesting_permissions"
+                  ? "Requesting camera and microphone access."
+                  : error ?? "Preparing the meeting room and media access."}
           </Typography>
           {debugDetails ? (
             <Typography variant="caption" tone="tertiary" style={styles.debugDetails}>
               {debugDetails}
             </Typography>
+          ) : null}
+          {phase === "requesting_permissions" ? (
+            <View style={styles.retryButton}>
+              <Button
+                title="Allow camera and microphone"
+                onPress={() => void requestMediaPermissionsFromUser()}
+                variant="primary"
+              />
+            </View>
           ) : null}
           {phase === "error" ? (
             <View style={styles.retryButton}>
@@ -235,12 +346,14 @@ export default function MeetingWebViewScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.meetingHeader}>
-        <Button
-          title="Leave"
-          onPress={() => router.back()}
-          variant="danger"
-          size="sm"
-        />
+        <View style={styles.meetingHeaderTitle}>
+          <Typography variant="overline" tone="tertiary">
+            In meeting
+          </Typography>
+          <Typography variant="titleMd" numberOfLines={1}>
+            {meetingTitle}
+          </Typography>
+        </View>
       </View>
       <WebView
         source={{
@@ -250,28 +363,27 @@ export default function MeetingWebViewScreen() {
         style={styles.webview}
         javaScriptEnabled
         domStorageEnabled
+        // iOS: cancels the /lobby navigation before it loads (no flash).
+        onShouldStartLoadWithRequest={(req) => handleWebNavigation(req.url)}
+        // Android: JS-initiated location changes don't hit onShouldStartLoadWithRequest,
+        // so catch the leave here and pop natively.
+        onNavigationStateChange={(navState) => handleWebNavigation(navState.url)}
         mediaPlaybackRequiresUserAction={false}
         allowsInlineMediaPlayback
         mediaCapturePermissionGrantType="grant"
         onPermissionRequest={(request: any) => request.grant(request.resources)}
-        onLoadStart={() => {
-          console.log("[mobile meeting] webview load start", { meetingUrl });
-        }}
-        onLoadEnd={() => {
-          console.log("[mobile meeting] webview load end", { meetingUrl });
-        }}
         onError={(event) => {
           const { nativeEvent } = event;
           console.error("[mobile meeting] webview error", nativeEvent);
           setError(nativeEvent.description || "The meeting page failed to load.");
-          setDebugDetails(`WebView error code=${nativeEvent.code} url=${nativeEvent.url}`);
+          setDebugDetails(`WebView error code=${nativeEvent.code}`);
           setPhase("error");
         }}
         onHttpError={(event) => {
           const { nativeEvent } = event;
           console.error("[mobile meeting] webview http error", nativeEvent);
           setError(`The meeting page returned HTTP ${nativeEvent.statusCode}.`);
-          setDebugDetails(`WebView HTTP error url=${nativeEvent.url}`);
+          setDebugDetails(`WebView HTTP error status=${nativeEvent.statusCode}`);
           setPhase("error");
         }}
       />
@@ -291,6 +403,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.md,
+  },
+  meetingHeaderTitle: {
+    flexShrink: 1,
   },
   stateScreen: {
     flex: 1,
@@ -302,8 +420,8 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: colors.borderSubtle,
   },
-  logo: {
-    color: colors.accentPurple,
+  topBarMeeting: {
+    marginTop: spacing.xs,
   },
   stateBody: {
     flex: 1,

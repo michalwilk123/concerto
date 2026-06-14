@@ -13,6 +13,21 @@ import { useGroupsStore } from "@/stores/groups-store";
 import { colors, spacing, radius } from "@/constants/theme";
 import { Typography } from "@/components/ui/Typography";
 import { Button } from "@/components/ui/Button";
+import { Badge } from "@/components/ui/Badge";
+
+const ROLE_LABELS: Record<string, string> = {
+  admin: "Admin",
+  teacher: "Teacher",
+  student: "Student",
+};
+
+// Hues mirror the web role colors (components/manage/UsersTable.tsx ROLE_COLORS):
+// admin = amber/orange, teacher = green, student = purple.
+const ROLE_TONES: Record<string, "purple" | "green" | "orange"> = {
+  admin: "orange",
+  teacher: "green",
+  student: "purple",
+};
 
 function CustomDrawerContent() {
   const router = useRouter();
@@ -55,9 +70,22 @@ function CustomDrawerContent() {
         <Typography variant="titleLg" style={styles.appName}>
           Concerto
         </Typography>
-        <Typography variant="body" tone="secondary" numberOfLines={1}>
-          {user?.name}
-        </Typography>
+        <View style={styles.userRow}>
+          <Typography
+            variant="body"
+            tone="secondary"
+            numberOfLines={1}
+            style={styles.userName}
+          >
+            {user?.name}
+          </Typography>
+          {user?.role ? (
+            <Badge
+              label={ROLE_LABELS[user.role] ?? user.role}
+              tone={ROLE_TONES[user.role] ?? "neutral"}
+            />
+          ) : null}
+        </View>
       </View>
 
       <View style={styles.section}>
@@ -196,6 +224,14 @@ const styles = StyleSheet.create({
     color: colors.accentPurple,
     marginBottom: spacing.xs,
   },
+  userRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+  },
+  userName: {
+    flexShrink: 1,
+  },
   section: {
     marginBottom: spacing.xl,
   },
@@ -224,7 +260,9 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.xl,
     borderTopWidth: 1,
     borderTopColor: colors.borderSubtle,
-    alignItems: "flex-start",
-    gap: spacing.xs,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.md,
   },
 });

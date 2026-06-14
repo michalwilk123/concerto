@@ -62,7 +62,6 @@ export default {
       "expo-router",
       "expo-font",
       "expo-secure-store",
-      "expo-sharing",
       "expo-video",
     ],
     extra: {

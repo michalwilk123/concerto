@@ -36,7 +36,17 @@ export default function DashboardGroupPage() {
   const [ancestors, setAncestors] = useState<FolderDoc[]>([]);
   const [chatSidebarOpen, setChatSidebarOpen] = useState(true);
   const [meetingSidebarTab, setMeetingSidebarTab] = useState<MeetingSidebarTab>("chat");
-  const { fetchContents, setCurrentGroupId, setCurrentFolderId } = useFileManagerStore();
+  const {
+    fetchContents,
+    setCurrentGroupId,
+    setCurrentFolderId,
+    files,
+    folders,
+    hasFetched,
+    isLoading: filesLoading,
+    currentGroupId,
+    currentFolderId,
+  } = useFileManagerStore();
 
   const groupId = params.groupId;
   const activeTab = (searchParams.get("tab") as DashboardTab) || "files";
@@ -116,20 +126,39 @@ export default function DashboardGroupPage() {
     fetchContents(folderId);
   }, [folderId, user, setCurrentFolderId, fetchContents, selectedMeetingId]);
 
-  // Seed files for teacher/admin on first visit (group context only).
+  // Seed files for teacher/admin on first visit (group context only). Only
+  // fires when the group's root listing has loaded and turned out empty, so
+  // the common case (group already has content) costs no extra request.
   useEffect(() => {
     if (!user || !isPrivileged || hasSeeded.current || selectedMeetingId) return;
+    if (folderId !== null) return; // only seed from the root view
+    if (currentGroupId !== groupId || currentFolderId !== null) return;
+    if (!hasFetched || filesLoading) return;
     hasSeeded.current = true;
+    if (files.length > 0 || folders.length > 0) return;
 
     filesApi
       .seed(groupId)
-      .then(() => {
-        fetchContents(folderId);
+      .then((result) => {
+        if (result.message !== "Already seeded") fetchContents(null);
       })
       .catch((error) => {
         logger.warn("[dashboard] file seeding failed", error);
       });
-  }, [user, isPrivileged, groupId, fetchContents, folderId, selectedMeetingId]);
+  }, [
+    user,
+    isPrivileged,
+    groupId,
+    fetchContents,
+    folderId,
+    selectedMeetingId,
+    currentGroupId,
+    currentFolderId,
+    hasFetched,
+    filesLoading,
+    files,
+    folders,
+  ]);
 
   const handleSelectMeeting = useCallback(
     (meetingId: string | null) => {

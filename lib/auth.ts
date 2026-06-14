@@ -65,6 +65,9 @@ function getTrustedOrigins(): string[] {
 export const auth = betterAuth({
   database: drizzleAdapter(db, { provider: "pg" }),
   emailAndPassword: { enabled: true, maxPasswordLength: 128 },
+  // Skip the per-request session DB lookup by caching the session in a short-lived
+  // signed cookie. Tradeoff: bans/role changes take up to maxAge to propagate on web.
+  session: { cookieCache: { enabled: true, maxAge: 5 * 60 } },
   rateLimit: { window: 5, max: 20 },
   trustedOrigins: getTrustedOrigins(),
   databaseHooks: {

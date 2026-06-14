@@ -21,6 +21,7 @@ interface FilesState {
   navigateToBreadcrumb: (groupId: string, index: number) => Promise<void>;
   setPreviewFile: (file: FileWithUrl | null) => void;
   reset: () => void;
+  resetNavigation: () => void;
 }
 
 const initialState = {
@@ -76,4 +77,15 @@ export const useFilesStore = create<FilesState>((set, get) => ({
   setPreviewFile: (file) => set({ previewFile: file }),
 
   reset: () => set(initialState),
+
+  // Reset breadcrumbs/preview when switching groups but keep the current
+  // file/folder lists visible until the next fetch swaps them atomically —
+  // avoids a blank flash on group change.
+  resetNavigation: () =>
+    set({
+      currentFolderId: null,
+      folderPath: [{ id: null, name: "Files" }],
+      previewFile: null,
+      error: null,
+    }),
 }));

@@ -8,6 +8,15 @@ import { getActiveLanguages, getMessages } from "@/lib/services/translation-serv
 export const metadata = {
   title: "Concerto",
   description: "Collaborative music education platform",
+  // The app ships its own dark theme. This tag tells the Dark Reader extension
+  // to leave the page alone so it doesn't double-darken an already-dark UI.
+  other: { "darkreader-lock": "" },
+};
+
+// Declare the UI as dark so browsers (and extensions) render native controls,
+// scrollbars, and form fields to match instead of assuming light mode.
+export const viewport = {
+  colorScheme: "dark",
 };
 
 // Every route depends on per-request state (locale cookie + DB-backed

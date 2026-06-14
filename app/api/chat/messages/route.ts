@@ -1,16 +1,20 @@
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { desc, eq, inArray, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { chatMessage, chatReaction, meeting } from "@/db/schema";
 import { getOrRestoreRoom } from "@/lib/api-helpers";
 import { getSessionOrNull, requireAuth, requireGroupMember } from "@/lib/auth-helpers";
+import {
+  isChatRateLimited,
+  MIN_MESSAGE_INTERVAL_MS,
+  recordChatMessage,
+} from "@/lib/chat-rate-limit";
 import type { ChatMessage, ChatReaction } from "@/types/chat";
 
 const CHAT_NOTIFY_CHANNEL = "chat_messages";
 const MAX_CONTENT_LENGTH = 2000;
 const DEFAULT_LIMIT = 100;
-const MIN_MESSAGE_INTERVAL_MS = 600;
 
 function toChatMessage(
   message: typeof chatMessage.$inferSelect,
@@ -36,18 +40,20 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "meetingId is required" }, { status: 400 });
   }
 
-  // Look up meeting to get groupId for auth
-  const [mtg] = await db
-    .select({ groupId: meeting.groupId, isPublic: meeting.isPublic })
-    .from(meeting)
-    .where(eq(meeting.id, meetingId))
-    .limit(1);
+  // Look up meeting (for groupId) and session in parallel — independent queries.
+  const [[mtg], currentSession] = await Promise.all([
+    db
+      .select({ groupId: meeting.groupId, isPublic: meeting.isPublic })
+      .from(meeting)
+      .where(eq(meeting.id, meetingId))
+      .limit(1),
+    getSessionOrNull(),
+  ]);
 
   if (!mtg) {
     return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
   }
 
-  const currentSession = await getSessionOrNull();
   let userId: string | null = null;
 
   if (currentSession) {
@@ -148,18 +154,21 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Look up meeting to get groupId for auth
-  const [mtg] = await db
-    .select({ groupId: meeting.groupId, isPublic: meeting.isPublic })
-    .from(meeting)
-    .where(eq(meeting.id, meetingIdRaw))
-    .limit(1);
+  // Look up meeting (for groupId) and session in parallel — independent queries.
+  const [[mtg], currentSession] = await Promise.all([
+    db
+      .select({ groupId: meeting.groupId, isPublic: meeting.isPublic })
+      .from(meeting)
+      .where(eq(meeting.id, meetingIdRaw))
+      .limit(1),
+    getSessionOrNull(),
+  ]);
 
   if (!mtg) {
     return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
   }
 
-  const { error: authError, session: authSession } = await requireAuth();
+  const { error: authError, session: authSession } = await requireAuth(currentSession);
   if (authError) return authError;
   let session = authSession;
   if (!mtg.isPublic) {
@@ -168,17 +177,7 @@ export async function POST(req: NextRequest) {
     session = groupMemberResult.session;
   }
 
-  const [lastMessage] = await db
-    .select({ createdAt: chatMessage.createdAt })
-    .from(chatMessage)
-    .where(and(eq(chatMessage.senderId, session?.user.id), eq(chatMessage.meetingId, meetingIdRaw)))
-    .orderBy(desc(chatMessage.createdAt))
-    .limit(1);
-
-  if (
-    lastMessage &&
-    Date.now() - new Date(lastMessage.createdAt).getTime() < MIN_MESSAGE_INTERVAL_MS
-  ) {
+  if (isChatRateLimited(session.user.id, meetingIdRaw, MIN_MESSAGE_INTERVAL_MS)) {
     return NextResponse.json({ error: "You are sending messages too quickly" }, { status: 429 });
   }
 
@@ -193,6 +192,8 @@ export async function POST(req: NextRequest) {
       meetingId: meetingIdRaw,
     })
     .returning();
+
+  recordChatMessage(session.user.id, meetingIdRaw);
 
   const msg = toChatMessage(inserted, []);
   const payload = JSON.stringify(msg);

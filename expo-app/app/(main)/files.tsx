@@ -1,26 +1,24 @@
-import { useState, useEffect, useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
+  ActivityIndicator,
+  Alert,
   BackHandler,
   FlatList,
   Pressable,
+  RefreshControl,
   StyleSheet,
   View,
-  ActivityIndicator,
-  RefreshControl,
-  Alert,
 } from "react-native";
-import { useGroupsStore } from "@/stores/groups-store";
-import { useFilesStore } from "@/stores/files-store";
 import { FilePreviewModal } from "@/components/FilePreviewModal";
-import { colors, spacing } from "@/constants/theme";
-import { Typography } from "@/components/ui/Typography";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { Typography } from "@/components/ui/Typography";
+import { colors, spacing } from "@/constants/theme";
 import type { FileWithUrl, FolderDoc } from "@/lib/types";
+import { useFilesStore } from "@/stores/files-store";
+import { useGroupsStore } from "@/stores/groups-store";
 
-type ListItem =
-  | { type: "folder"; data: FolderDoc }
-  | { type: "file"; data: FileWithUrl };
+type ListItem = { type: "folder"; data: FolderDoc } | { type: "file"; data: FileWithUrl };
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -53,7 +51,7 @@ export default function FilesScreen() {
     navigateUp,
     navigateToBreadcrumb,
     setPreviewFile,
-    reset,
+    resetNavigation,
   } = useFilesStore();
 
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -71,7 +69,9 @@ export default function FilesScreen() {
 
   useEffect(() => {
     if (selectedGroupId) {
-      reset();
+      // Keep the previous group's lists visible while the new ones load —
+      // only the navigation state resets immediately.
+      resetNavigation();
       fetchContents(selectedGroupId);
     }
   }, [selectedGroupId]);
@@ -88,7 +88,7 @@ export default function FilesScreen() {
     (folder: FolderDoc) => {
       if (selectedGroupId) navigateToFolder(selectedGroupId, folder);
     },
-    [selectedGroupId, navigateToFolder]
+    [selectedGroupId, navigateToFolder],
   );
 
   const handleFilePress = useCallback(
@@ -100,7 +100,7 @@ export default function FilesScreen() {
 
       setPreviewFile(file);
     },
-    [setPreviewFile]
+    [setPreviewFile],
   );
 
   const listData: ListItem[] = [
@@ -162,11 +162,7 @@ export default function FilesScreen() {
                   weight="medium"
                   tone={index === folderPath.length - 1 ? "primary" : "secondary"}
                   numberOfLines={1}
-                  style={
-                    index === folderPath.length - 1
-                      ? undefined
-                      : styles.breadcrumbLink
-                  }
+                  style={index === folderPath.length - 1 ? undefined : styles.breadcrumbLink}
                 >
                   {entry.name}
                 </Typography>
@@ -226,9 +222,7 @@ export default function FilesScreen() {
             </Card>
           )
         }
-        contentContainerStyle={
-          listData.length === 0 ? styles.emptyList : styles.list
-        }
+        contentContainerStyle={listData.length === 0 ? styles.emptyList : styles.list}
         refreshControl={
           <RefreshControl
             refreshing={isRefreshing}
@@ -238,11 +232,7 @@ export default function FilesScreen() {
         }
         ListEmptyComponent={
           isLoading && !isRefreshing ? (
-            <ActivityIndicator
-              color={colors.accentPurple}
-              size="large"
-              style={{ marginTop: 60 }}
-            />
+            <ActivityIndicator color={colors.accentPurple} size="large" style={{ marginTop: 60 }} />
           ) : (
             <View style={styles.empty}>
               <Typography variant="titleMd" tone="secondary">
@@ -256,10 +246,7 @@ export default function FilesScreen() {
         }
       />
       {selectedGroupId && (
-        <FilePreviewModal
-          file={previewFile}
-          onClose={() => setPreviewFile(null)}
-        />
+        <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
       )}
     </View>
   );

@@ -472,17 +472,24 @@ export default function VideoRoom(props: VideoRoomProps) {
       if (!startMediaOnLoad || autoStartAppliedRef.current) return;
       autoStartAppliedRef.current = true;
 
-      try {
-        await meeting.self.enableAudio();
-      } catch (error) {
-        console.error("[RTK][VideoRoom] enableAudio failed", error);
-      }
+      const enableVideo = async () => {
+        try {
+          await meeting.self.enableVideo();
+        } catch (error) {
+          console.error("[RTK][VideoRoom] enableVideo failed", error);
+        }
+      };
 
-      try {
-        await meeting.self.enableVideo();
-      } catch (error) {
-        console.error("[RTK][VideoRoom] enableVideo failed", error);
-      }
+      const enableAudio = async () => {
+        try {
+          await meeting.self.enableAudio();
+        } catch (error) {
+          console.error("[RTK][VideoRoom] enableAudio failed", error);
+        }
+      };
+
+      void enableVideo();
+      void enableAudio();
     };
 
     console.log("[RTK][VideoRoom] meeting instance ready", {

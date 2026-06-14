@@ -7,6 +7,7 @@ interface MeetingsState {
   meetings: Meeting[];
   isLoading: boolean;
   fetchMeetings: (groupId: string) => Promise<void>;
+  addMeeting: (meeting: Meeting) => void;
   patchMeeting: (
     id: string,
     data: { isPublic?: boolean; requiresApproval?: boolean },
@@ -28,6 +29,12 @@ export const useMeetingsStore = create<MeetingsState>((set, get) => ({
     } finally {
       set({ isLoading: false });
     }
+  },
+
+  // List is served newest-first (desc createdAt), so prepend.
+  addMeeting: (meeting: Meeting) => {
+    if (get().meetings.some((m) => m.id === meeting.id)) return;
+    set({ meetings: [meeting, ...get().meetings] });
   },
 
   patchMeeting: async (id: string, data: { isPublic?: boolean; requiresApproval?: boolean }) => {
