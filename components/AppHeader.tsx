@@ -224,7 +224,12 @@ function AppModeHeader({ showGuestAuth = true }: { showGuestAuth?: boolean }) {
         <LanguageSelector />
         {isPending ? null : user ? (
           <>
-            <span style={{ fontSize: "0.84rem", color: "var(--text-secondary)" }}>{user.name}</span>
+            <span
+              className="app-header-username"
+              style={{ fontSize: "0.84rem", color: "var(--text-secondary)" }}
+            >
+              {user.name}
+            </span>
             {isAdmin && (
               <Badge
                 label={t("appHeader.admin")}

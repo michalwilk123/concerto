@@ -9,6 +9,7 @@ import { ButtonGroup, type ButtonGroupItem } from "@/components/ui/button-group"
 import { DataTableShell } from "@/components/ui/data-table-shell";
 import { EmptyState } from "@/components/ui/empty-state";
 import { EntityGridRow } from "@/components/ui/entity-list-row";
+import { LoadingState } from "@/components/ui/loading-state";
 import {
   Select,
   SelectContent,
@@ -17,6 +18,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Typography } from "@/components/ui/typography";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useRouter } from "@/i18n/navigation";
 import { meetingsApi } from "@/lib/api-client";
@@ -64,6 +66,7 @@ export function MeetingsPanel({
   const { meetings, isLoading, fetchMeetings, addMeeting, patchMeeting, deleteMeeting } =
     useMeetingsStore();
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
   const [showCreateMeeting, setShowCreateMeeting] = useState(false);
   const [actionError, setActionError] = useState("");
 
@@ -131,52 +134,76 @@ export function MeetingsPanel({
         </p>
       )}
 
-      <DataTableShell
-        name="meetings"
-        headers={headers}
-        headerLabels={headers}
-        columns={MEETINGS_TABLE_COLUMNS}
-        minTableWidth={MANAGE_TABLE_MIN_WIDTH}
-        containerStyle={{ maxWidth: MANAGE_TABLE_MAX_WIDTH, margin: "0 auto" }}
-        isLoading={isLoading}
-        hasRows={meetings.length > 0}
-        emptyState={
+      {(() => {
+        // Shared per-meeting callbacks for both the desktop table row and the
+        // mobile card so the two layouts stay behaviourally identical.
+        const rowProps = (m: Meeting) => ({
+          meeting: m,
+          isSelected: selectedMeetingId === m.id,
+          isPrivileged,
+          onSelect: onSelectMeeting ? () => onSelectMeeting(m.id) : undefined,
+          onJoin: () => router.push(`/meet/${m.id}`),
+          onPatch: async (patch: { isPublic?: boolean; requiresApproval?: boolean }) => {
+            setActionError("");
+            try {
+              await patchMeeting(m.id, patch);
+            } catch {
+              setActionError(t("meetings.updateFailed"));
+            }
+          },
+          onDelete: async () => {
+            setActionError("");
+            try {
+              await deleteMeeting(m.id);
+            } catch {
+              setActionError(t("meetings.deleteFailed"));
+            }
+          },
+        });
+
+        const emptyState = (
           <EmptyState
             icon={<Video size={32} />}
             title={t("meetings.emptyTitle")}
             subtitle={t("meetings.emptySubtitle")}
             padding="48px 20px"
           />
+        );
+
+        if (isMobile) {
+          return (
+            <LoadingState isLoading={isLoading} size={28} minHeight={120} padding="32px 0">
+              {meetings.length > 0 ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  {meetings.map((m) => (
+                    <MeetingCard key={m.id} {...rowProps(m)} />
+                  ))}
+                </div>
+              ) : (
+                emptyState
+              )}
+            </LoadingState>
+          );
         }
-      >
-        {meetings.map((m, i) => (
-          <MeetingRow
-            key={m.id}
-            meeting={m}
-            isLast={i === meetings.length - 1}
-            isSelected={selectedMeetingId === m.id}
-            isPrivileged={isPrivileged}
-            onSelect={onSelectMeeting ? () => onSelectMeeting(m.id) : undefined}
-            onJoin={() => router.push(`/meet/${m.id}`)}
-            onPatch={async (patch) => {
-              setActionError("");
-              try {
-                await patchMeeting(m.id, patch);
-              } catch {
-                setActionError(t("meetings.updateFailed"));
-              }
-            }}
-            onDelete={async () => {
-              setActionError("");
-              try {
-                await deleteMeeting(m.id);
-              } catch {
-                setActionError(t("meetings.deleteFailed"));
-              }
-            }}
-          />
-        ))}
-      </DataTableShell>
+
+        return (
+          <DataTableShell
+            name="meetings"
+            headers={headers}
+            headerLabels={headers}
+            columns={MEETINGS_TABLE_COLUMNS}
+            minTableWidth={MANAGE_TABLE_MIN_WIDTH}
+            containerStyle={{ maxWidth: MANAGE_TABLE_MAX_WIDTH, margin: "0 auto" }}
+            isLoading={isLoading}
+            hasRows={meetings.length > 0}
+            emptyState={emptyState}
+          >
+            {meetings.map((m, i) => (
+              <MeetingRow key={m.id} {...rowProps(m)} isLast={i === meetings.length - 1} />
+            ))}
+          </DataTableShell>
+        );
+      })()}
     </div>
   );
 }
@@ -345,5 +372,159 @@ function MeetingRow({
         />
       </div>
     </EntityGridRow>
+  );
+}
+
+// Mobile layout: a stacked card instead of a wide grid row that would otherwise
+// force horizontal scrolling on a phone.
+function MeetingCard({
+  meeting,
+  isSelected,
+  isPrivileged = true,
+  onSelect,
+  onJoin,
+  onPatch,
+  onDelete,
+}: {
+  meeting: Meeting;
+  isSelected?: boolean;
+  isPrivileged?: boolean;
+  onSelect?: () => void;
+  onJoin: () => void;
+  onPatch: (patch: { isPublic?: boolean; requiresApproval?: boolean }) => void;
+  onDelete: () => void;
+}) {
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const { t } = useTranslation();
+
+  const actionItems: ButtonGroupItem[] = [
+    {
+      id: "join",
+      label: t("meetings.join"),
+      ariaLabel: t("meetings.joinTitle"),
+      quiet: true,
+      onClick: onJoin,
+    },
+  ];
+
+  if (isPrivileged) {
+    if (confirmDelete) {
+      actionItems.push({
+        id: "confirmDelete",
+        label: t("meetings.confirm"),
+        tone: "danger",
+        onClick: () => {
+          onDelete();
+          setConfirmDelete(false);
+        },
+      });
+      actionItems.push({
+        id: "cancelDelete",
+        label: t("meetings.cancel"),
+        onClick: () => setConfirmDelete(false),
+      });
+    } else {
+      actionItems.push({
+        id: "delete",
+        label: t("meetings.deleteButton"),
+        ariaLabel: t("meetings.deleteTitle"),
+        quiet: true,
+        tone: "danger",
+        onClick: () => setConfirmDelete(true),
+      });
+    }
+  }
+
+  const stop = (e: React.MouseEvent) => e.stopPropagation();
+
+  return (
+    <div
+      onClick={onSelect}
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 10,
+        padding: 14,
+        borderRadius: "var(--radius-lg)",
+        border: `1px solid ${isSelected ? "var(--accent-purple)" : "var(--border-subtle)"}`,
+        background: isSelected
+          ? "color-mix(in srgb, var(--accent-purple) 10%, var(--bg-secondary))"
+          : "var(--bg-secondary)",
+        cursor: onSelect ? "pointer" : undefined,
+      }}
+    >
+      <div>
+        <Typography variant="body" weight={600} truncate style={{ display: "block" }}>
+          {meeting.name}
+        </Typography>
+        <Typography variant="meta" tone="tertiary" style={{ display: "block", marginTop: 2 }}>
+          {formatDate(meeting.createdAt)}
+        </Typography>
+      </div>
+
+      <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }} onClick={stop}>
+          <Typography variant="overline" tone="tertiary">
+            {t("meetings.tableNeedsApproval")}
+          </Typography>
+          {isPrivileged ? (
+            <div style={{ width: 120 }}>
+              <Select
+                value={meeting.requiresApproval ? "yes" : "no"}
+                onValueChange={(value) => onPatch({ requiresApproval: value === "yes" })}
+              >
+                <SelectTrigger variant="compact" aria-label={t("meetings.tableNeedsApproval")}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="yes">{t("meetings.approvalYes")}</SelectItem>
+                  <SelectItem value="no">{t("meetings.approvalNo")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          ) : (
+            <Typography variant="bodySm" tone="secondary">
+              {meeting.requiresApproval ? t("meetings.approvalYes") : t("meetings.approvalNo")}
+            </Typography>
+          )}
+        </div>
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }} onClick={stop}>
+          <Typography variant="overline" tone="tertiary">
+            {t("meetings.tableCanBeSeen")}
+          </Typography>
+          {isPrivileged ? (
+            <div style={{ width: 120 }}>
+              <Select
+                value={meeting.isPublic ? "anyone" : "group"}
+                onValueChange={(value) => onPatch({ isPublic: value === "anyone" })}
+              >
+                <SelectTrigger variant="compact" aria-label={t("meetings.tableCanBeSeen")}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="anyone">{t("meetings.visibilityAnyone")}</SelectItem>
+                  <SelectItem value="group">{t("meetings.visibilityGroup")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          ) : (
+            <Typography variant="bodySm" tone="secondary">
+              {meeting.isPublic ? t("meetings.visibilityAnyone") : t("meetings.visibilityGroup")}
+            </Typography>
+          )}
+        </div>
+      </div>
+
+      <div style={{ display: "flex", justifyContent: "flex-end" }} onClick={stop}>
+        <ButtonGroup
+          variant="toolbar"
+          size="sm"
+          collapse="never"
+          aria-label={t("meetings.tableActions")}
+          items={actionItems}
+        />
+      </div>
+    </div>
   );
 }

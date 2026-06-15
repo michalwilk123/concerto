@@ -1,6 +1,6 @@
 "use client";
 
-import { Files, Film, MessageSquare, PanelRightOpen } from "lucide-react";
+import { Files, Film, Menu, MessageSquare, PanelRightOpen } from "lucide-react";
 import { useParams, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChatProvider } from "@/components/chat/ChatProvider";
@@ -35,6 +35,7 @@ export default function DashboardGroupPage() {
   const hasSeeded = useRef(false);
   const [ancestors, setAncestors] = useState<FolderDoc[]>([]);
   const [chatSidebarOpen, setChatSidebarOpen] = useState(true);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [meetingSidebarTab, setMeetingSidebarTab] = useState<MeetingSidebarTab>("chat");
   const {
     fetchContents,
@@ -186,15 +187,62 @@ export default function DashboardGroupPage() {
 
   return (
     <div style={{ display: "flex", flex: 1, overflow: "hidden", background: "var(--bg-primary)" }}>
-      <DashboardSidebar meetingsFolderName={null} groupId={groupId} activeTab={activeTab} />
-      <main style={{ flex: 1, overflow: "hidden", display: "flex", flexDirection: "column" }}>
+      <DashboardSidebar
+        meetingsFolderName={null}
+        groupId={groupId}
+        activeTab={activeTab}
+        isMobile={isMobile}
+        isOpen={mobileSidebarOpen}
+        onClose={() => setMobileSidebarOpen(false)}
+      />
+      <main style={{ flex: 1, overflow: "hidden", display: "flex", flexDirection: "column", minWidth: 0 }}>
+        {isMobile && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              padding: "8px 12px",
+              borderBottom: "1px solid var(--border-subtle)",
+              background: "var(--bg-secondary)",
+              flexShrink: 0,
+            }}
+          >
+            <IconButton
+              aria-label={t("dashboard.openMenu")}
+              onClick={() => setMobileSidebarOpen(true)}
+              size="md"
+              variant="square"
+            >
+              <Menu size={20} />
+            </IconButton>
+            <span style={{ fontWeight: 600, fontSize: "0.95rem" }}>
+              {activeTab === "meetings"
+                ? t("common.navigation.meetings")
+                : activeTab === "translations"
+                  ? t("common.navigation.translations")
+                  : t("common.navigation.myFiles")}
+            </span>
+          </div>
+        )}
         {activeTab === "translations" ? (
           <div style={{ flex: 1, overflow: "hidden", display: "flex", flexDirection: "column" }}>
             <TranslationsPanel />
           </div>
         ) : activeTab === "meetings" ? (
-          <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
-            <div style={{ flex: 1, overflow: "auto", padding: 24 }}>
+          <div style={{ display: "flex", flex: 1, overflow: "hidden", minWidth: 0 }}>
+            {/* On mobile, selecting a meeting drills into a full-width chat panel,
+                so hide the list while it's open instead of squeezing both side by side. */}
+            <div
+              style={{
+                flex: 1,
+                overflow: "auto",
+                padding: isMobile ? 12 : 24,
+                minWidth: 0,
+                display:
+                  isMobile && selectedMeetingId && chatSidebarOpen ? "none" : "block",
+              }}
+            >
               <div style={{ maxWidth: 1200, margin: "0 auto" }}>
                 <MeetingsPanel
                   groupId={groupId}

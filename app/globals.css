@@ -283,8 +283,14 @@ input::placeholder {
 
   .app-header-brand-wrap,
   .app-header-brand {
-    width: 32px;
-    flex-basis: 32px;
+    width: auto;
+    flex: 0 0 auto;
+  }
+
+  /* Hide the username on tiny screens so the (full) logo + language selector +
+     logout button fit without clipping. */
+  .app-header-username {
+    display: none;
   }
 
   .app-header-actions {
@@ -302,5 +308,12 @@ input::placeholder {
 @media (max-width: 768px) {
   .sidebar-toggle-btn {
     display: none !important;
+  }
+
+  /* The resizable meeting/chat sidebar has a fixed pixel width + flex-shrink:0,
+     which overflows a phone viewport. On mobile let it fill the screen instead. */
+  .meeting-sidebar {
+    width: 100% !important;
+    border-left: none !important;
   }
 }

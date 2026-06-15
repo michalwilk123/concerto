@@ -1,8 +1,9 @@
 "use client";
 
-import { FolderOpen, HardDrive, Languages, Music, Smartphone } from "lucide-react";
+import { FolderOpen, HardDrive, Languages, Music, Smartphone, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ButtonGroup, type ButtonGroupItem } from "@/components/ui/button-group";
+import { IconButton } from "@/components/ui/icon-button";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import {
   Select,
@@ -24,12 +25,19 @@ interface DashboardSidebarProps {
   meetingsFolderName: string | null;
   groupId: string;
   activeTab?: DashboardTab;
+  /** On mobile the sidebar renders as a full-screen overlay toggled by a hamburger. */
+  isMobile?: boolean;
+  isOpen?: boolean;
+  onClose?: () => void;
 }
 
 export function DashboardSidebar({
   meetingsFolderName: _meetingsFolderName,
   groupId,
   activeTab,
+  isMobile = false,
+  isOpen = false,
+  onClose,
 }: DashboardSidebarProps) {
   const router = useRouter();
   const { data: session } = useSession();
@@ -37,6 +45,12 @@ export function DashboardSidebar({
   const { storageUsed, fetchStorage } = useFileManagerStore();
   const [groups, setGroups] = useState<Group[]>([]);
   const { t } = useTranslation();
+
+  // On mobile, navigating away should also dismiss the overlay.
+  const navigate = (url: string) => {
+    router.push(url);
+    if (isMobile) onClose?.();
+  };
 
   useEffect(() => {
     fetchStorage(groupId);
@@ -58,13 +72,13 @@ export function DashboardSidebar({
       id: "files",
       label: t("common.navigation.myFiles"),
       icon: <FolderOpen size={18} />,
-      onClick: () => router.push(buildDashboardUrl(groupId)),
+      onClick: () => navigate(buildDashboardUrl(groupId)),
     },
     {
       id: "meetings",
       label: t("common.navigation.meetings"),
       icon: <Music size={18} />,
-      onClick: () => router.push(buildDashboardUrl(groupId, { tab: "meetings" })),
+      onClick: () => navigate(buildDashboardUrl(groupId, { tab: "meetings" })),
     },
     ...(isAdmin
       ? [
@@ -72,7 +86,7 @@ export function DashboardSidebar({
             id: "translations",
             label: t("common.navigation.translations"),
             icon: <Languages size={18} />,
-            onClick: () => router.push(buildDashboardUrl(groupId, { tab: "translations" })),
+            onClick: () => navigate(buildDashboardUrl(groupId, { tab: "translations" })),
           },
         ]
       : []),
@@ -89,18 +103,42 @@ export function DashboardSidebar({
     return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
   };
 
-  return (
+  // On mobile the sidebar is hidden until the hamburger opens it.
+  if (isMobile && !isOpen) return null;
+
+  const aside = (
     <aside
       style={{
-        width: 220,
+        width: isMobile ? "100%" : 220,
         flexShrink: 0,
         background: "var(--bg-secondary)",
-        borderRight: "1px solid var(--border-subtle)",
+        borderRight: isMobile ? "none" : "1px solid var(--border-subtle)",
         display: "flex",
         flexDirection: "column",
         padding: "16px 0",
+        height: isMobile ? "100%" : undefined,
+        overflowY: isMobile ? "auto" : undefined,
       }}
     >
+      {isMobile && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "flex-end",
+            padding: "0 12px 8px",
+          }}
+        >
+          <IconButton
+            aria-label={t("dashboard.closeMenu")}
+            onClick={() => onClose?.()}
+            size="md"
+            variant="square"
+          >
+            <X size={18} />
+          </IconButton>
+        </div>
+      )}
       <nav style={{ flex: 1, padding: "0 8px" }}>
         <div>
           {groups.length > 1 && (
@@ -117,7 +155,7 @@ export function DashboardSidebar({
               >
                 {t("sidebar.group")}
               </div>
-              <Select value={groupId} onValueChange={(v) => router.push(buildDashboardUrl(v))}>
+              <Select value={groupId} onValueChange={(v) => navigate(buildDashboardUrl(v))}>
                 <SelectTrigger variant="compact" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
@@ -198,4 +236,22 @@ export function DashboardSidebar({
       </div>
     </aside>
   );
+
+  if (isMobile) {
+    return (
+      <div
+        style={{
+          position: "fixed",
+          inset: 0,
+          zIndex: 100,
+          display: "flex",
+          background: "var(--bg-primary)",
+        }}
+      >
+        {aside}
+      </div>
+    );
+  }
+
+  return aside;
 }

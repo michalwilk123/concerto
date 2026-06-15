@@ -246,6 +246,8 @@ export const defaultTranslations: Record<string, string> = {
   "dashboard.loading": "Loading...",
   "dashboard.openChatSidebar": "Open chat sidebar",
   "dashboard.closeChatSidebar": "Close chat sidebar",
+  "dashboard.openMenu": "Open menu",
+  "dashboard.closeMenu": "Close menu",
   "dashboard.noGroups": "You are not assigned to any group. Please contact your administrator.",
   "dashboard.loadFailed": "Could not load your groups. Please refresh the page or try again later.",
 
