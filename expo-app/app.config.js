@@ -6,7 +6,7 @@ export default {
     name: "Concerto Meetings",
     slug: "expo-app",
     owner: "michalwilk123",
-    version: "1.1.0",
+    version: "1.2.0",
     orientation: "portrait",
     icon: "./assets/icon.png",
     scheme: "concerto",
@@ -63,6 +63,7 @@ export default {
       "expo-font",
       "expo-secure-store",
       "expo-video",
+      "expo-audio",
     ],
     extra: {
       apiBaseUrl,

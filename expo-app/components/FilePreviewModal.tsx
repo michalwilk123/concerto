@@ -22,21 +22,13 @@ import type { FileWithUrl } from "@/lib/types";
 
 const VideoPreviewLazy = lazy(() => import("./VideoPreviewComponent"));
 const PdfPreviewLazy = lazy(() => import("./PdfPreviewComponent"));
+const AudioPreviewLazy = lazy(() => import("./AudioPreviewComponent"));
 
 
 
 function ImagePreview({ uri, authHeader }: { uri: string; authHeader: string }) {
-  const [localUri, setLocalUri] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    ExpoFile.downloadFileAsync(uri, Paths.cache, {
-      headers: { Authorization: authHeader },
-      idempotent: true,
-    })
-      .then((result) => setLocalUri(result.uri))
-      .catch((e) => setError(e.message || "Failed to load image"));
-  }, [uri, authHeader]);
 
   if (error) {
     return (
@@ -45,14 +37,30 @@ function ImagePreview({ uri, authHeader }: { uri: string; authHeader: string }) 
       </Typography>
     );
   }
-  if (!localUri) {
-    return (
-      <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
-        <ActivityIndicator color={colors.accentPurple} size="large" />
-      </View>
-    );
-  }
-  return <Image source={{ uri: localUri }} style={styles.image} resizeMode="contain" />;
+
+  // Load the authenticated image directly — RN <Image> sends request headers,
+  // so there's no need to stage the file through expo-file-system (whose native
+  // downloader was silently saving the 401 body, hence the blank preview).
+  return (
+    <View style={{ flex: 1 }}>
+      <Image
+        source={{ uri, headers: { Authorization: authHeader } }}
+        style={styles.image}
+        resizeMode="contain"
+        onLoadEnd={() => setLoading(false)}
+        onError={(e) =>
+          setError(e.nativeEvent?.error || "Failed to load image")
+        }
+      />
+      {loading ? (
+        <View style={StyleSheet.absoluteFill}>
+          <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
+            <ActivityIndicator color={colors.accentPurple} size="large" />
+          </View>
+        </View>
+      ) : null}
+    </View>
+  );
 }
 
 function TextPreview({ uri, authHeader }: { uri: string; authHeader: string }) {
@@ -144,20 +152,6 @@ function FallbackPreview({
   );
 }
 
-function AudioUnavailablePreview() {
-  return (
-    <View style={fallbackStyles.container}>
-      <Typography
-        variant="body"
-        tone="secondary"
-        style={fallbackStyles.audioMsg}
-      >
-        Audio preview is unavailable in this Expo build.
-      </Typography>
-    </View>
-  );
-}
-
 const fallbackStyles = StyleSheet.create({
   container: {
     flex: 1,
@@ -165,9 +159,6 @@ const fallbackStyles = StyleSheet.create({
     alignItems: "center",
     gap: spacing.xl,
     padding: spacing.xl,
-  },
-  audioMsg: {
-    textAlign: "center",
   },
 });
 
@@ -192,7 +183,11 @@ export function FilePreviewModal({ file, onClose }: FilePreviewModalProps) {
     }
 
     if (file.mimeType.startsWith("audio/")) {
-      return <AudioUnavailablePreview />;
+      return (
+        <Suspense fallback={<ActivityIndicator color={colors.accentPurple} size="large" style={{ marginTop: 60 }} />}>
+          <AudioPreviewLazy uri={uri} authHeader={authHeader} />
+        </Suspense>
+      );
     }
 
     if (file.mimeType.startsWith("video/")) {
