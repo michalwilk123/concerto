@@ -263,14 +263,6 @@ function MeetContent() {
         onLeave={() => {
           window.location.href = "/lobby";
         }}
-        onEndMeeting={async () => {
-          try {
-            await roomApi.endMeeting({ meetingId });
-          } catch {
-            // Ignore end-meeting API errors; still return teacher to lobby.
-          }
-          window.location.href = "/lobby";
-        }}
         onRoomStateChange={(roomState: string) => {
           if (roomState === "kicked") {
             window.location.href = "/lobby?kicked=true";

@@ -48,7 +48,6 @@ interface VideoRoomProps {
   startMediaOnLoad?: boolean;
   mobileMode?: boolean;
   onLeave: () => void;
-  onEndMeeting: () => Promise<void> | void;
   onRoomStateChange: (roomState: string) => void;
 }
 
@@ -74,7 +73,6 @@ function RoomContent({
   role,
   groupId,
   onLeave,
-  onEndMeeting,
   hasAudioOutput,
   mobileMode = false,
 }: Omit<VideoRoomProps, "token" | "onRoomStateChange"> & { hasAudioOutput: boolean }) {
@@ -354,12 +352,8 @@ function RoomContent({
                     icon: <LogOut size={16} />,
                     tone: "danger",
                     onClick: async () => {
-                      if (isTeacherRole) {
-                        await onEndMeeting();
-                      } else {
-                        meeting.leaveRoom();
-                        onLeave();
-                      }
+                      meeting.leaveRoom();
+                      onLeave();
                     },
                   },
                 ]}
@@ -399,7 +393,6 @@ export default function VideoRoom(props: VideoRoomProps) {
     startMediaOnLoad = false,
     mobileMode = false,
     onLeave,
-    onEndMeeting,
   } = props;
   const [meeting, initMeeting] = useRealtimeKitClient();
   const [hasAudioOutput, setHasAudioOutput] = useState(true);
@@ -610,7 +603,6 @@ export default function VideoRoom(props: VideoRoomProps) {
         role={role}
         groupId={groupId}
         onLeave={onLeave}
-        onEndMeeting={onEndMeeting}
         hasAudioOutput={hasAudioOutput}
         mobileMode={mobileMode}
       />

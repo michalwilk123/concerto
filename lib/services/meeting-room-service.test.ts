@@ -281,3 +281,78 @@ test("service logic: kicks everyone after grace period when all teachers leave",
   assert.equal(room.waitingRoom.size, 0);
   assert.equal(room.connectedTeachers.size, 0);
 });
+
+test("service logic: keeps meeting active while another teacher remains connected", async () => {
+  const room = createRoom({
+    participants: new Map([
+      [
+        "Teacher A",
+        {
+          rtkId: "rtk-teacher-a",
+          customParticipantId: "custom-teacher-a",
+          role: "teacher",
+        },
+      ],
+      [
+        "Teacher B",
+        {
+          rtkId: "rtk-teacher-b",
+          customParticipantId: "custom-teacher-b",
+          role: "teacher",
+        },
+      ],
+      [
+        "Student A",
+        {
+          rtkId: "rtk-student-a",
+          customParticipantId: "custom-student-a",
+          role: "student",
+        },
+      ],
+    ]),
+    connectedTeachers: new Set(["Teacher A", "Teacher B"]),
+  });
+  const service = new MeetingRoomService({ teacherGracePeriodMs: 5 });
+  let kickAllCalled = 0;
+  const deletedMeetingIds: string[] = [];
+
+  service.handleParticipantLeft({
+    meetingId: "meeting-1",
+    room,
+    participantName: "Teacher A",
+    kickAllParticipants: async () => {
+      kickAllCalled += 1;
+    },
+    deleteMeetingRoom: (meetingId) => {
+      deletedMeetingIds.push(meetingId);
+    },
+  });
+
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.equal(kickAllCalled, 0);
+  assert.equal(deletedMeetingIds.length, 0);
+  assert.equal(room.participants.has("Teacher A"), false);
+  assert.equal(room.participants.has("Teacher B"), true);
+  assert.equal(room.participants.has("Student A"), true);
+  assert.deepEqual([...room.connectedTeachers], ["Teacher B"]);
+
+  service.handleParticipantLeft({
+    meetingId: "meeting-1",
+    room,
+    participantName: "Teacher B",
+    kickAllParticipants: async () => {
+      kickAllCalled += 1;
+    },
+    deleteMeetingRoom: (meetingId) => {
+      deletedMeetingIds.push(meetingId);
+    },
+  });
+
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.equal(kickAllCalled, 1);
+  assert.deepEqual(deletedMeetingIds, ["meeting-1"]);
+  assert.equal(room.participants.size, 0);
+  assert.equal(room.connectedTeachers.size, 0);
+});

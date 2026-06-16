@@ -141,7 +141,7 @@ export class MeetingRoomService {
     meetingId: string;
     room: Room;
     participantName: string;
-    kickAllParticipants: () => Promise<void>;
+    kickAllParticipants: (rtkMeetingId: string) => Promise<void>;
     deleteMeetingRoom: (meetingId: string) => void;
   }): void {
     const { meetingId, room, participantName, kickAllParticipants, deleteMeetingRoom } = params;
@@ -168,7 +168,7 @@ export class MeetingRoomService {
 
       try {
         if (room.rtkMeetingId) {
-          await kickAllParticipants();
+          await kickAllParticipants(room.rtkMeetingId);
         }
       } catch (error) {
         this.logger.error("[meeting-room-service] Failed to kick all participants:", error);
