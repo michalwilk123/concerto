@@ -1,10 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { getOrRestoreRoom } from "@/lib/api-helpers";
 import { requireGroupTeacher } from "@/lib/auth-helpers";
-import {
-  kickActiveSessionParticipants,
-  listParticipants,
-} from "@/lib/realtimekit";
+import { kickActiveSessionParticipants, listParticipants } from "@/lib/realtimekit";
 import { rooms } from "@/lib/room-store";
 import { meetingRoomService } from "@/lib/services/meeting-room";
 
@@ -28,7 +25,10 @@ export async function POST(request: NextRequest) {
       participantName: targetIdentity,
       listParticipants: async () => {
         const rtkParticipants = await listParticipants(currentRoom.rtkMeetingId!);
-        return rtkParticipants.map((participant) => ({ id: participant.id, name: participant.name }));
+        return rtkParticipants.map((participant) => ({
+          id: participant.id,
+          name: participant.name,
+        }));
       },
       kickParticipants: async (participantIds) => {
         console.log(

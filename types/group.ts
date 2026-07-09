@@ -4,6 +4,10 @@ export interface Group {
   isDefault?: boolean;
   createdAt: string;
   memberCount?: number;
+  /** Only present on GET /api/groups/[id] (single-group detail): the viewer's
+   *  own per-group membership role, or null if they have no membership row
+   *  (e.g. a global admin who isn't a member of this group). */
+  myRole?: "teacher" | "student" | null;
 }
 
 export interface GroupMember {

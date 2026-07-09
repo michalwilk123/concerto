@@ -1,7 +1,4 @@
-import { eq } from "drizzle-orm";
 import { type NextRequest, NextResponse } from "next/server";
-import { db } from "@/db";
-import { meeting } from "@/db/schema";
 import { requireGroupTeacher } from "@/lib/auth-helpers";
 import { moveFileById, parseFileId } from "@/lib/services/file-service";
 
@@ -13,18 +10,11 @@ export async function POST(req: NextRequest) {
   if (!fileId) return NextResponse.json({ error: "fileId is required" }, { status: 400 });
 
   const parsed = parseFileId(fileId);
-  if (!parsed || !parsed.meetingId) {
-    return NextResponse.json({ error: "Invalid meeting file id" }, { status: 400 });
+  if (!parsed?.groupId) {
+    return NextResponse.json({ error: "Invalid file id" }, { status: 400 });
   }
 
-  const [meetingRow] = await db
-    .select({ groupId: meeting.groupId })
-    .from(meeting)
-    .where(eq(meeting.id, parsed.meetingId))
-    .limit(1);
-  if (!meetingRow) return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
-
-  const { error } = await requireGroupTeacher(meetingRow.groupId);
+  const { error } = await requireGroupTeacher(parsed.groupId);
   if (error) return error;
 
   try {

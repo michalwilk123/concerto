@@ -1,26 +1,16 @@
-import { eq } from "drizzle-orm";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { folder, meeting } from "@/db/schema";
+import { folder } from "@/db/schema";
 import { requireGroupMember } from "@/lib/auth-helpers";
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
 
   const [folderDoc] = await db.select().from(folder).where(eq(folder.id, id)).limit(1);
-  if (!folderDoc || !folderDoc.meetingId) {
-    return NextResponse.json({ error: "Meeting folder not found" }, { status: 404 });
-  }
+  if (!folderDoc) return NextResponse.json({ error: "Folder not found" }, { status: 404 });
 
-  const [meetingRow] = await db
-    .select({ groupId: meeting.groupId })
-    .from(meeting)
-    .where(eq(meeting.id, folderDoc.meetingId))
-    .limit(1);
-  if (!meetingRow) return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
-
-  const { error } = await requireGroupMember(meetingRow.groupId);
+  const { error } = await requireGroupMember(folderDoc.groupId);
   if (error) return error;
 
   const ancestors = await db.execute(sql`

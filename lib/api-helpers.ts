@@ -2,10 +2,18 @@ import { and, eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
-import { groupMember, meeting, meetingSession } from "@/db/schema";
+import { groupMember, meeting, meetingParticipant, meetingSession } from "@/db/schema";
 import type { Role } from "@/types/room";
 import { addParticipant, createMeeting, roleToPreset } from "./realtimekit";
-import { createEmptyRoom, type Room, roomRestoreLocks, rooms, rtkCreationLocks } from "./room-store";
+import {
+  createEmptyRoom,
+  type Room,
+  roomRestoreLocks,
+  rooms,
+  rtkCreationLocks,
+} from "./room-store";
+import { evaluateMeetingGates, type MeetingGateActor } from "./services/meeting-gates";
+import type { JoinMeetingPolicy } from "./services/meeting-room-service";
 
 /**
  * Get a room by meeting ID, restoring it from the DB if not in memory.
@@ -89,6 +97,83 @@ export async function determineRole(
 }
 
 /**
+ * Build the MeetingGateActor input for `evaluateMeetingGates`/`MeetingRoomService.joinMeeting`
+ * from what we already know about a signed-in user: their derived role (see `determineRole`,
+ * which already folds in "global admin OR group teacher"), whether they belong to the group,
+ * and whether they're explicitly assigned to this meeting (meeting_participant row).
+ */
+export async function buildMeetingGateActor(params: {
+  groupId: string;
+  meetingId: string;
+  userId: string;
+  role: Role;
+}): Promise<MeetingGateActor> {
+  const { groupId, meetingId, userId, role } = params;
+
+  if (role === "teacher") {
+    // Teachers/admins bypass every gate — no need to look anything else up.
+    return { kind: "user", isGroupMember: true, isAssigned: true, isTeacher: true };
+  }
+
+  const [member] = await db
+    .select({ id: groupMember.id })
+    .from(groupMember)
+    .where(and(eq(groupMember.groupId, groupId), eq(groupMember.userId, userId)))
+    .limit(1);
+
+  const [assignment] = await db
+    .select({ id: meetingParticipant.id })
+    .from(meetingParticipant)
+    .where(and(eq(meetingParticipant.meetingId, meetingId), eq(meetingParticipant.userId, userId)))
+    .limit(1);
+
+  return {
+    kind: "user",
+    isGroupMember: Boolean(member),
+    isAssigned: Boolean(assignment),
+    isTeacher: false,
+  };
+}
+
+/**
+ * Enforces the 'assigned' access policy on a meeting's sub-resources (chat,
+ * files, etc). Callers must already have verified plain group membership
+ * (e.g. via `requireGroupMember`) — this only adds the extra "must also be
+ * assigned to this specific meeting" check for `accessPolicy === 'assigned'`,
+ * mirroring the join routes' gate (teachers/admins always bypass).
+ *
+ * Returns a 403 NextResponse when access should be denied, or `null` when
+ * the caller may proceed.
+ */
+export async function requireMeetingAssignedAccess(params: {
+  meetingId: string;
+  groupId: string;
+  accessPolicy: string;
+  userId: string;
+  userRole?: string | null;
+}): Promise<NextResponse | null> {
+  const { meetingId, groupId, accessPolicy, userId, userRole } = params;
+  if (accessPolicy !== "assigned") return null;
+
+  const role = await determineRole(groupId, userId, userRole);
+  if (role === "teacher") return null;
+
+  const [assignment] = await db
+    .select({ id: meetingParticipant.id })
+    .from(meetingParticipant)
+    .where(and(eq(meetingParticipant.meetingId, meetingId), eq(meetingParticipant.userId, userId)))
+    .limit(1);
+
+  if (!assignment) {
+    return NextResponse.json(
+      { error: "You have not been assigned to this meeting." },
+      { status: 403 },
+    );
+  }
+  return null;
+}
+
+/**
  * Lazily create RTK meeting session for a Room if not yet created.
  * Uses a per-meeting lock to avoid duplicate RTK meetings on concurrent joins.
  */
@@ -143,6 +228,45 @@ export async function ensureRealtimeKitMeeting(
   }
 
   return roomAfter;
+}
+
+/**
+ * Creates the RTK meeting only when it's actually needed for this join
+ * attempt's outcome, instead of unconditionally before the gate is known.
+ *
+ * A rejected/waiting joiner (access_denied, waiting_for_start,
+ * waiting_for_host) must NOT spin up an RTK meeting — pre-evaluates the same
+ * pure gate `joinMeeting()` will check moments later (same `now`, so the
+ * result is guaranteed consistent) and only calls `ensureRealtimeKitMeeting`
+ * when the outcome is an actual admission ("allowed"), or a
+ * waiting_for_approval enqueue — the RTK meeting must already exist for that
+ * case too, since a teacher approving later (`/api/room/waiting/approve`)
+ * requires `room.rtkMeetingId` to be set.
+ *
+ * Callers should pass this same `now` into the subsequent `joinMeeting()`
+ * call so the two gate evaluations can never disagree.
+ */
+export async function ensureRealtimeKitMeetingForGate(params: {
+  meetingId: string;
+  room: Room;
+  policy: JoinMeetingPolicy;
+  actor: MeetingGateActor;
+  now: Date;
+  logPrefix?: "room/join" | "room/guest-join";
+}): Promise<Room> {
+  const { meetingId, room, policy, actor, now, logPrefix } = params;
+
+  const gate = evaluateMeetingGates({
+    meeting: policy,
+    actor,
+    hostPresent: room.connectedTeachers.size > 0,
+    now,
+  });
+
+  const needsRtk = gate.allowed || (!gate.allowed && gate.reason === "waiting_for_approval");
+  if (!needsRtk) return room;
+
+  return ensureRealtimeKitMeeting(meetingId, logPrefix);
 }
 
 /**

@@ -22,9 +22,23 @@ interface EditUserModalProps {
 }
 
 export function EditUserModal({ user, onClose, onSuccess }: EditUserModalProps) {
+  return (
+    <Modal open={!!user} onClose={onClose} maxWidth={420}>
+      {user && <EditUserForm key={user.id} user={user} onClose={onClose} onSuccess={onSuccess} />}
+    </Modal>
+  );
+}
+
+interface EditUserFormProps {
+  user: AdminUser;
+  onClose: () => void;
+  onSuccess: () => void;
+}
+
+function EditUserForm({ user, onClose, onSuccess }: EditUserFormProps) {
   const { t } = useTranslation();
-  const [role, setRole] = useState(user?.role || "student");
-  const [banned, setBanned] = useState(user?.banned ?? false);
+  const [role, setRole] = useState(user.role || "student");
+  const [banned, setBanned] = useState(user.banned ?? false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -58,7 +72,7 @@ export function EditUserModal({ user, onClose, onSuccess }: EditUserModalProps) 
   ];
 
   return (
-    <Modal open={!!user} onClose={onClose} maxWidth={420}>
+    <>
       {user && (
         <div style={{ padding: 24 }}>
           <Typography as="h2" variant="titleMd" style={{ margin: "0 0 4px 0" }}>
@@ -108,6 +122,6 @@ export function EditUserModal({ user, onClose, onSuccess }: EditUserModalProps) 
           <ButtonGroup variant="toolbar" size="sm" items={actions} className="justify-end" />
         </div>
       )}
-    </Modal>
+    </>
   );
 }

@@ -1,4 +1,13 @@
-import { boolean, index, integer, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import {
+  type AnyPgColumn,
+  boolean,
+  index,
+  integer,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
 
 export const user = pgTable("user", {
   id: text("id").primaryKey(),
@@ -109,11 +118,27 @@ export const meeting = pgTable(
       .notNull()
       .references(() => group.id, { onDelete: "cascade" }),
     rtkMeetingId: text("rtk_meeting_id"),
-    isPublic: boolean("is_public").notNull().default(false),
     requiresApproval: boolean("requires_approval").notNull().default(false),
+    // 'link' | 'signed_in' | 'assigned'
+    accessPolicy: text("access_policy").notNull().default("signed_in"),
+    // 'after_host' | 'at_start' | 'anytime'
+    entryPolicy: text("entry_policy").notNull().default("after_host"),
+    scheduledStart: timestamp("scheduled_start"),
+    scheduledEnd: timestamp("scheduled_end"),
+    scheduleTimezone: text("schedule_timezone"),
+    // Links a meeting to its group-namespace folder under Repertoires/<meeting
+    // name>, created lazily on first file/folder operation from the meeting
+    // files tab. Meeting deletion leaves the folder (and its files) in place
+    // — ON DELETE SET NULL, not cascade — since they're group files now.
+    filesFolderId: text("files_folder_id").references((): AnyPgColumn => folder.id, {
+      onDelete: "set null",
+    }),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
-  (table) => [index("meeting_group_idx").on(table.groupId)],
+  (table) => [
+    index("meeting_group_idx").on(table.groupId),
+    index("meeting_files_folder_idx").on(table.filesFolderId),
+  ],
 );
 
 export const meetingSession = pgTable(
@@ -126,6 +151,75 @@ export const meetingSession = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (table) => [index("meeting_session_meeting_idx").on(table.meetingId)],
+);
+
+export const meetingParticipant = pgTable(
+  "meeting_participant",
+  {
+    id: text("id").primaryKey(),
+    meetingId: text("meeting_id")
+      .notNull()
+      .references(() => meeting.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex("meeting_participant_meeting_user_uq").on(table.meetingId, table.userId)],
+);
+
+export const calendarEvent = pgTable(
+  "calendar_event",
+  {
+    id: text("id").primaryKey(),
+    // null = general platform-wide event
+    groupId: text("group_id").references(() => group.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    description: text("description"),
+    // mobility | transnational_meeting | workshop | rehearsal | local_workshop | concert | milestone | preparation | other
+    type: text("type").notNull().default("other"),
+    location: text("location"),
+    externalLink: text("external_link"),
+    meetingId: text("meeting_id").references(() => meeting.id, { onDelete: "set null" }),
+    isAllDay: boolean("is_all_day").notNull().default(false),
+    // UTC instant of the FIRST occurrence start
+    startAt: timestamp("start_at").notNull(),
+    // UTC instant of the FIRST occurrence end (>= startAt, multi-day allowed)
+    endAt: timestamp("end_at").notNull(),
+    // IANA zone
+    timezone: text("timezone").notNull(),
+    // RRULE string, no DTSTART inside — DTSTART is derived from startAt+timezone
+    rrule: text("rrule"),
+    createdById: text("created_by_id").references(() => user.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [index("calendar_event_group_idx").on(table.groupId)],
+);
+
+export const calendarEventException = pgTable(
+  "calendar_event_exception",
+  {
+    id: text("id").primaryKey(),
+    eventId: text("event_id")
+      .notNull()
+      .references(() => calendarEvent.id, { onDelete: "cascade" }),
+    // UTC start of the ORIGINAL occurrence being overridden
+    occurrenceStart: timestamp("occurrence_start").notNull(),
+    isCancelled: boolean("is_cancelled").notNull().default(false),
+    newStartAt: timestamp("new_start_at"),
+    newEndAt: timestamp("new_end_at"),
+    newTitle: text("new_title"),
+    newDescription: text("new_description"),
+    newLocation: text("new_location"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("calendar_event_exception_event_occurrence_uq").on(
+      table.eventId,
+      table.occurrenceStart,
+    ),
+  ],
 );
 
 export const chatMessage = pgTable(

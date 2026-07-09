@@ -86,46 +86,6 @@ export async function listGroupFiles(params: {
   }));
 }
 
-export async function listMeetingFiles(params: {
-  meetingId: string;
-  folderId?: string | null;
-}): Promise<FileWithUrl[]> {
-  const whereClause = params.folderId
-    ? and(eq(fileTable.meetingId, params.meetingId), eq(fileTable.folderId, params.folderId))
-    : and(eq(fileTable.meetingId, params.meetingId), isNull(fileTable.folderId));
-
-  const rows = await db
-    .select({
-      id: fileTable.id,
-      name: fileTable.name,
-      mimeType: fileTable.mimeType,
-      size: fileTable.size,
-      groupId: fileTable.groupId,
-      folderId: fileTable.folderId,
-      meetingId: fileTable.meetingId,
-      uploadedById: fileTable.uploadedById,
-      createdAt: fileTable.createdAt,
-      uploadedByName: user.name,
-    })
-    .from(fileTable)
-    .leftJoin(user, eq(fileTable.uploadedById, user.id))
-    .where(whereClause);
-
-  return rows.map((row) => ({
-    id: row.id,
-    name: row.name,
-    mimeType: row.mimeType,
-    size: row.size,
-    groupId: row.groupId,
-    folderId: row.folderId ?? null,
-    meetingId: row.meetingId ?? null,
-    uploadedById: row.uploadedById ?? null,
-    uploadedByName: row.uploadedByName ?? null,
-    createdAt: row.createdAt.toISOString(),
-    url: fileUrl(row.id),
-  }));
-}
-
 export async function uploadGroupFile(params: {
   file: File;
   groupId: string;
@@ -164,52 +124,6 @@ export async function uploadGroupFile(params: {
     groupId: params.groupId,
     folderId: params.folderId || null,
     meetingId: null,
-    uploadedById: params.uploadedById || null,
-    uploadedByName: null,
-    createdAt: new Date().toISOString(),
-    url: fileUrl(key),
-  };
-}
-
-export async function uploadMeetingFile(params: {
-  file: File;
-  meetingId: string;
-  groupId: string;
-  folderId?: string | null;
-  uploadedById?: string | null;
-}): Promise<FileWithUrl> {
-  if (!validateFileSize(params.file.size)) throw new Error("File too large (max 50MB)");
-
-  const safeName = sanitizeFileName(params.file.name);
-  const key = meetingS3Key(params.meetingId, params.folderId, safeName);
-
-  if (await objectExists(key)) {
-    throw new Error("A file with this name already exists");
-  }
-
-  const buffer = Buffer.from(await params.file.arrayBuffer());
-  const contentType = getMimeFromExtension(safeName);
-  await putObject(key, buffer, contentType);
-
-  await db.insert(fileTable).values({
-    id: key,
-    name: safeName,
-    mimeType: contentType,
-    size: buffer.length,
-    groupId: params.groupId,
-    folderId: params.folderId || null,
-    meetingId: params.meetingId,
-    uploadedById: params.uploadedById || null,
-  });
-
-  return {
-    id: key,
-    name: safeName,
-    mimeType: contentType,
-    size: buffer.length,
-    groupId: params.groupId,
-    folderId: params.folderId || null,
-    meetingId: params.meetingId,
     uploadedById: params.uploadedById || null,
     uploadedByName: null,
     createdAt: new Date().toISOString(),
@@ -352,7 +266,10 @@ export async function moveFileById(
     }
     await copyObject(fileId, newId);
     await deleteObject(fileId);
-    await db.update(fileTable).set({ id: newId, folderId: targetFolderId }).where(eq(fileTable.id, fileId));
+    await db
+      .update(fileTable)
+      .set({ id: newId, folderId: targetFolderId })
+      .where(eq(fileTable.id, fileId));
   }
 
   const head = await headObject(newId);

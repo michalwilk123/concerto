@@ -4,10 +4,11 @@ import { db } from "@/db";
 import { meeting } from "@/db/schema";
 import {
   createRealtimeKitParticipant,
-  ensureRealtimeKitMeeting,
+  ensureRealtimeKitMeetingForGate,
   getOrRestoreRoom,
 } from "@/lib/api-helpers";
 import { rooms } from "@/lib/room-store";
+import type { AccessPolicy, EntryPolicy } from "@/lib/services/meeting-gates";
 import { meetingRoomService } from "@/lib/services/meeting-room";
 
 export async function POST(request: NextRequest) {
@@ -25,10 +26,10 @@ export async function POST(request: NextRequest) {
   if (roomOrError instanceof NextResponse) return roomOrError;
   const room = roomOrError;
 
-  // Block guests from private meetings
+  // Guests may only join 'link' meetings — everything else requires signing in.
   const [meetingRow] = await db.select().from(meeting).where(eq(meeting.id, meetingId)).limit(1);
 
-  if (meetingRow && !meetingRow.isPublic) {
+  if (meetingRow && meetingRow.accessPolicy !== "link") {
     return NextResponse.json(
       { error: "This meeting is private. You need to be a group member to join." },
       { status: 403 },
@@ -36,8 +37,28 @@ export async function POST(request: NextRequest) {
   }
 
   let currentRoom = rooms.get(meetingId) ?? room;
+  const role = "student" as const;
+  const actor = { kind: "guest" as const };
+  const policy = {
+    accessPolicy: (meetingRow?.accessPolicy as AccessPolicy) ?? "link",
+    entryPolicy: (meetingRow?.entryPolicy as EntryPolicy) ?? "after_host",
+    requiresApproval: meetingRow?.requiresApproval === true,
+    scheduledStart: meetingRow?.scheduledStart ?? null,
+  };
+  const now = new Date();
+
+  // Only spin up the RTK meeting if this join attempt will actually be
+  // admitted (or enqueued into the approval waiting room) — a guest who gets
+  // waiting_for_start/waiting_for_host/access_denied must not create one.
   try {
-    currentRoom = await ensureRealtimeKitMeeting(meetingId, "room/guest-join");
+    currentRoom = await ensureRealtimeKitMeetingForGate({
+      meetingId,
+      room: currentRoom,
+      policy,
+      actor,
+      now,
+      logPrefix: "room/guest-join",
+    });
   } catch (err) {
     console.error("Failed to create RTK meeting:", err);
     return NextResponse.json(
@@ -46,14 +67,13 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const role = "student" as const;
-
   try {
     const joinResult = await meetingRoomService.joinMeeting({
       room: currentRoom,
       participantName,
-      role,
-      requiresApproval: meetingRow?.requiresApproval === true,
+      meeting: policy,
+      actor,
+      now,
       createParticipant: async () => {
         console.log(
           `[room/guest-join] Adding participant ${participantName} to rtkMeetingId=${currentRoom.rtkMeetingId} (meetingId=${meetingId})`,
@@ -73,6 +93,23 @@ export async function POST(request: NextRequest) {
         `[room/guest-join] ${participantName} status=${joinResult.status} in meeting ${meetingId}`,
       );
       return NextResponse.json({ status: joinResult.status });
+    }
+
+    if (joinResult.status === "waiting_for_start") {
+      console.log(
+        `[room/guest-join] ${participantName} status=${joinResult.status} in meeting ${meetingId}`,
+      );
+      return NextResponse.json({
+        status: joinResult.status,
+        scheduledStart: joinResult.scheduledStart.toISOString(),
+      });
+    }
+
+    if (joinResult.status === "access_denied") {
+      return NextResponse.json(
+        { error: "This meeting is private. You need to be a group member to join." },
+        { status: 403 },
+      );
     }
 
     console.log(`Guest ${participantName} joined meeting: ${meetingId} as ${role}`);

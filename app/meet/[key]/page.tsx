@@ -1,19 +1,20 @@
 "use client";
 
 import { useParams, useSearchParams } from "next/navigation";
-import { useRouter } from "@/i18n/navigation";
 import { type FormEvent, Suspense, useEffect, useRef, useState } from "react";
 import { AppHeader } from "@/components/AppHeader";
 import { LoadingIndicator } from "@/components/ui/loading-state";
 import VideoRoom from "@/components/VideoRoom";
+import { useTranslation } from "@/hooks/useTranslation";
+import { useRouter } from "@/i18n/navigation";
 import { roomApi } from "@/lib/api-client";
 import { useSession } from "@/lib/auth-client";
-import { useTranslation } from "@/hooks/useTranslation";
 import { isTeacher, type Role } from "@/types/room";
 import ErrorPhase from "../ErrorPhase";
 import NameEntryPhase from "../NameEntryPhase";
 import WaitingForApprovalPhase from "../WaitingForApprovalPhase";
 import WaitingForHostPhase from "../WaitingForHostPhase";
+import WaitingForStartPhase from "../WaitingForStartPhase";
 
 export default function MeetKeyPage() {
   return (
@@ -40,11 +41,13 @@ function MeetContent() {
     | "error"
     | "waitingForHost"
     | "waitingForApproval"
+    | "waitingForStart"
   >("init");
   const [participantName, setParticipantName] = useState("");
   const [token, setToken] = useState<string | null>(null);
   const [role, setRole] = useState<Role | null>(null);
   const [groupId, setGroupId] = useState<string | null>(null);
+  const [scheduledStart, setScheduledStart] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [autoJoinAttempt, setAutoJoinAttempt] = useState(false);
   const [initialized, setInitialized] = useState(false);
@@ -60,9 +63,7 @@ function MeetContent() {
   useEffect(() => {
     if (!meetingId || initialized || typeof window === "undefined") return;
 
-    const rawHash = window.location.hash.startsWith("#")
-      ? window.location.hash.slice(1)
-      : "";
+    const rawHash = window.location.hash.startsWith("#") ? window.location.hash.slice(1) : "";
     const hashParams = new URLSearchParams(rawHash);
     const mobileToken = hashParams.get("mobileToken");
     const mobileParticipantName = hashParams.get("participantName");
@@ -151,6 +152,11 @@ function MeetContent() {
           setPhase("waitingForApproval");
           return;
         }
+        if (result.status === "waiting_for_start") {
+          setScheduledStart(result.scheduledStart ?? null);
+          setPhase("waitingForStart");
+          return;
+        }
 
         setToken(result.token ?? null);
         setRole((result.role || "student") as Role);
@@ -195,10 +201,16 @@ function MeetContent() {
     };
   }, [phase, meetingId, participantName, autoJoinAttempt, t]);
 
-  // Polling effect: when in waiting phase, poll /api/room/status every 3s
+  // Polling effect: while in a waiting phase, poll /api/room/status every 3s.
+  // This covers waitingForHost/waitingForApproval (room-state driven) and
+  // waitingForStart (schedule-driven, via meetingRow.entryPolicy/scheduledStart)
+  // — so we don't need to re-hit the full join flow every tick just to find out
+  // whether the scheduled time has passed.
   useEffect(() => {
     if (
-      (phase !== "waitingForHost" && phase !== "waitingForApproval") ||
+      (phase !== "waitingForHost" &&
+        phase !== "waitingForApproval" &&
+        phase !== "waitingForStart") ||
       !meetingId ||
       !participantName
     ) {
@@ -217,10 +229,25 @@ function MeetContent() {
           setRole((result.role || "student") as Role);
           setGroupId(result.groupId ?? null);
           setPhase("room");
-        } else if (result.status === "rejected") {
+          return;
+        }
+        if (result.status === "rejected") {
           setErrorMessage(t("room.error.rejected"));
           setPhase("error");
-        } else if (result.status === "host_present") {
+          return;
+        }
+        if (phase === "waitingForStart") {
+          if (result.status === "waiting_for_start") {
+            // Still before the scheduled start — keep the countdown current.
+            setScheduledStart(result.scheduledStart ?? null);
+          } else {
+            // Scheduled start has passed — re-run the full join flow so the
+            // remaining gates (approval/host presence) are evaluated for real.
+            setPhase(joinModeRef.current);
+          }
+          return;
+        }
+        if (result.status === "host_present") {
           // Host arrived, re-trigger join
           setPhase(joinModeRef.current);
         }
@@ -298,6 +325,15 @@ function MeetContent() {
 
   if (phase === "waitingForApproval") {
     return <WaitingForApprovalPhase onBack={() => router.push("/dashboard")} />;
+  }
+
+  if (phase === "waitingForStart") {
+    return (
+      <WaitingForStartPhase
+        scheduledStart={scheduledStart}
+        onBack={() => router.push("/dashboard")}
+      />
+    );
   }
 
   if (phase === "error") {

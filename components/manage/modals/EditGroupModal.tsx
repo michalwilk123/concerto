@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ButtonGroup, type ButtonGroupItem } from "@/components/ui/button-group";
 import { Field } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
@@ -17,15 +17,26 @@ interface EditGroupModalProps {
 }
 
 export function EditGroupModal({ group, onClose, onSuccess }: EditGroupModalProps) {
+  return (
+    <Modal open={!!group} onClose={onClose} maxWidth={400}>
+      {group && (
+        <EditGroupForm key={group.id} group={group} onClose={onClose} onSuccess={onSuccess} />
+      )}
+    </Modal>
+  );
+}
+
+interface EditGroupFormProps {
+  group: Group;
+  onClose: () => void;
+  onSuccess: () => void;
+}
+
+function EditGroupForm({ group, onClose, onSuccess }: EditGroupFormProps) {
   const { t } = useTranslation();
-  const [name, setName] = useState("");
+  const [name, setName] = useState(group.name);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-   
-  useEffect(() => {
-    if (group) setName(group.name);
-  }, [group]);
 
   const handleSubmit = async () => {
     if (!group || !name.trim()) return;
@@ -58,7 +69,7 @@ export function EditGroupModal({ group, onClose, onSuccess }: EditGroupModalProp
   ];
 
   return (
-    <Modal open={!!group} onClose={onClose} maxWidth={400}>
+    <>
       {group && (
         <div style={{ padding: 24 }}>
           <Typography as="h2" variant="titleMd" style={{ margin: "0 0 20px 0" }}>
@@ -88,6 +99,6 @@ export function EditGroupModal({ group, onClose, onSuccess }: EditGroupModalProp
           <ButtonGroup variant="toolbar" size="sm" items={actions} className="justify-end" />
         </div>
       )}
-    </Modal>
+    </>
   );
 }

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { meetingsApi } from "@/lib/api-client";
+import { type MeetingPatchData, meetingsApi } from "@/lib/api-client";
 import { logger } from "@/lib/logger";
 import type { Meeting } from "@/types/meeting";
 
@@ -8,26 +8,32 @@ interface MeetingsState {
   isLoading: boolean;
   fetchMeetings: (groupId: string) => Promise<void>;
   addMeeting: (meeting: Meeting) => void;
-  patchMeeting: (
-    id: string,
-    data: { isPublic?: boolean; requiresApproval?: boolean },
-  ) => Promise<void>;
+  patchMeeting: (id: string, data: MeetingPatchData) => Promise<Meeting>;
+  /** Upserts an already-fetched/patched meeting into local state without hitting the API —
+   *  for callers (e.g. the edit modal) that PATCH via meetingsApi directly and just need the
+   *  list to reflect the result. */
+  setMeeting: (meeting: Meeting) => void;
   deleteMeeting: (id: string) => Promise<void>;
 }
+
+let fetchMeetingsRequestId = 0;
 
 export const useMeetingsStore = create<MeetingsState>((set, get) => ({
   meetings: [],
   isLoading: false,
 
   fetchMeetings: async (groupId: string) => {
+    const requestId = ++fetchMeetingsRequestId;
     set({ isLoading: true });
     try {
       const meetings = await meetingsApi.list(groupId);
-      set({ meetings });
+      if (requestId === fetchMeetingsRequestId) {
+        set({ meetings });
+      }
     } catch (error) {
       logger.error("[meetings] fetchMeetings failed", error);
     } finally {
-      set({ isLoading: false });
+      if (requestId === fetchMeetingsRequestId) set({ isLoading: false });
     }
   },
 
@@ -37,14 +43,24 @@ export const useMeetingsStore = create<MeetingsState>((set, get) => ({
     set({ meetings: [meeting, ...get().meetings] });
   },
 
-  patchMeeting: async (id: string, data: { isPublic?: boolean; requiresApproval?: boolean }) => {
+  patchMeeting: async (id: string, data: MeetingPatchData) => {
     try {
       const updated = await meetingsApi.patch(id, data);
       set({ meetings: get().meetings.map((m) => (m.id === id ? updated : m)) });
+      return updated;
     } catch (error) {
       logger.error("[meetings] patchMeeting failed", error);
       throw error;
     }
+  },
+
+  setMeeting: (meeting: Meeting) => {
+    const existing = get().meetings.some((m) => m.id === meeting.id);
+    set({
+      meetings: existing
+        ? get().meetings.map((m) => (m.id === meeting.id ? meeting : m))
+        : [meeting, ...get().meetings],
+    });
   },
 
   deleteMeeting: async (id: string) => {

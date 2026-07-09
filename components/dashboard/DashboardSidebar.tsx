@@ -1,6 +1,6 @@
 "use client";
 
-import { FolderOpen, HardDrive, Languages, Music, Smartphone, X } from "lucide-react";
+import { Calendar, FolderOpen, HardDrive, Languages, Music, Smartphone, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ButtonGroup, type ButtonGroupItem } from "@/components/ui/button-group";
 import { IconButton } from "@/components/ui/icon-button";
@@ -65,14 +65,20 @@ export function DashboardSidebar({
       });
   }, [session]);
 
-  const activeItem = activeTab || "files";
+  const activeItem = activeTab || "repertoires";
 
   const navItems: ButtonGroupItem[] = [
     {
-      id: "files",
-      label: t("common.navigation.myFiles"),
+      id: "repertoires",
+      label: t("common.navigation.repertoires"),
       icon: <FolderOpen size={18} />,
       onClick: () => navigate(buildDashboardUrl(groupId)),
+    },
+    {
+      id: "calendar",
+      label: t("calendar.navLabel"),
+      icon: <Calendar size={18} />,
+      onClick: () => navigate(buildDashboardUrl(groupId, { tab: "calendar" })),
     },
     {
       id: "meetings",

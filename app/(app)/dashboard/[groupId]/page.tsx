@@ -1,6 +1,7 @@
 "use client";
 
 import { Files, Film, Menu, MessageSquare, PanelRightOpen } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useParams, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChatProvider } from "@/components/chat/ChatProvider";
@@ -18,12 +19,22 @@ import { useTranslation } from "@/hooks/useTranslation";
 import { useRouter } from "@/i18n/navigation";
 import { filesApi, foldersApi, groupsApi } from "@/lib/api-client";
 import { useSession } from "@/lib/auth-client";
-import { buildDashboardUrl, type DashboardTab } from "@/lib/dashboard-url";
+import { buildDashboardUrl, normalizeDashboardTab } from "@/lib/dashboard-url";
 import { logger } from "@/lib/logger";
 import { useFileManagerStore } from "@/stores/file-manager-store";
 import type { FolderDoc } from "@/types/files";
 
 type MeetingSidebarTab = "chat" | "files" | "recordings";
+
+// FullCalendar is a sizeable bundle — only load it when the calendar tab is
+// actually visited, not on every dashboard page load.
+const CalendarPanel = dynamic(
+  () => import("@/components/calendar/CalendarPanel").then((mod) => mod.CalendarPanel),
+  {
+    ssr: false,
+    loading: () => <LoadingIndicator minHeight={400} containerStyle={{ flex: 1 }} />,
+  },
+);
 
 export default function DashboardGroupPage() {
   const router = useRouter();
@@ -50,18 +61,25 @@ export default function DashboardGroupPage() {
   } = useFileManagerStore();
 
   const groupId = params.groupId;
-  const activeTab = (searchParams.get("tab") as DashboardTab) || "files";
+  const rawTab = searchParams.get("tab");
+  const activeTab = normalizeDashboardTab(rawTab);
   const folderId = searchParams.get("folderId") || null;
   const selectedMeetingId = searchParams.get("meetingId") || null;
 
   const user = session?.user;
   const isAdmin = user?.role === "admin";
   const [isDefaultGroup, setIsDefaultGroup] = useState(false);
+  // The viewer's own membership role IN THIS GROUP (from GET /api/groups/[id]),
+  // distinct from the global `user.role`. The backend (requireGroupTeacher)
+  // gates writes on per-group membership role, not the global role, so the UI
+  // must match: a global teacher who is only a 'student' member of this group
+  // must not see privileged controls, and a global student who is this
+  // group's 'teacher' must see them.
+  const [myRole, setMyRole] = useState<"teacher" | "student" | null>(null);
   // The default ("Welcome") onboarding group is read-only for everyone except
-  // admins. For normal groups, teachers and admins keep their privileges.
-  const isPrivileged = isDefaultGroup
-    ? isAdmin
-    : user?.role === "teacher" || user?.role === "admin";
+  // admins. For normal groups, admins and this group's own teachers keep
+  // their privileges.
+  const isPrivileged = isDefaultGroup ? isAdmin : isAdmin || myRole === "teacher";
   // Any member may upload to a normal group; only admins may upload to the default group.
   const canUpload = isDefaultGroup ? isAdmin : true;
 
@@ -72,17 +90,34 @@ export default function DashboardGroupPage() {
     }
   }, [isPending, session, router]);
 
-  // Determine whether this is the read-only default group.
+  // Legacy `?tab=` values (e.g. the pre-rename `files`) normalize to their
+  // current name for rendering, but the address bar should show the new name
+  // too — replace the URL in place, preserving every other query param.
+  useEffect(() => {
+    if (!rawTab || rawTab === activeTab) return;
+    const next = new URLSearchParams(searchParams.toString());
+    next.set("tab", activeTab);
+    const query = next.toString();
+    router.replace(`/dashboard/${groupId}${query ? `?${query}` : ""}`);
+  }, [rawTab, activeTab, groupId, router, searchParams]);
+
+  // Determine whether this is the read-only default group, and the viewer's
+  // own per-group role (drives isPrivileged above — see its comment).
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
     groupsApi
       .get(groupId)
       .then((g) => {
-        if (!cancelled) setIsDefaultGroup(Boolean(g.isDefault));
+        if (cancelled) return;
+        setIsDefaultGroup(Boolean(g.isDefault));
+        setMyRole(g.myRole ?? null);
       })
       .catch(() => {
-        if (!cancelled) setIsDefaultGroup(false);
+        if (!cancelled) {
+          setIsDefaultGroup(false);
+          setMyRole(null);
+        }
       });
     return () => {
       cancelled = true;
@@ -96,7 +131,7 @@ export default function DashboardGroupPage() {
     setCurrentGroupId(groupId);
   }, [groupId, setCurrentGroupId, selectedMeetingId]);
 
-  // Fetch ancestors when folderId changes
+  // Fetch ancestors when folderId changes.
   useEffect(() => {
     if (!user) return;
 
@@ -195,7 +230,15 @@ export default function DashboardGroupPage() {
         isOpen={mobileSidebarOpen}
         onClose={() => setMobileSidebarOpen(false)}
       />
-      <main style={{ flex: 1, overflow: "hidden", display: "flex", flexDirection: "column", minWidth: 0 }}>
+      <main
+        style={{
+          flex: 1,
+          overflow: "hidden",
+          display: "flex",
+          flexDirection: "column",
+          minWidth: 0,
+        }}
+      >
         {isMobile && (
           <div
             style={{
@@ -219,15 +262,23 @@ export default function DashboardGroupPage() {
             <span style={{ fontWeight: 600, fontSize: "0.95rem" }}>
               {activeTab === "meetings"
                 ? t("common.navigation.meetings")
-                : activeTab === "translations"
-                  ? t("common.navigation.translations")
-                  : t("common.navigation.myFiles")}
+                : activeTab === "calendar"
+                  ? t("calendar.navLabel")
+                  : activeTab === "translations"
+                    ? t("common.navigation.translations")
+                    : t("common.navigation.repertoires")}
             </span>
           </div>
         )}
         {activeTab === "translations" ? (
           <div style={{ flex: 1, overflow: "hidden", display: "flex", flexDirection: "column" }}>
             <TranslationsPanel />
+          </div>
+        ) : activeTab === "calendar" ? (
+          <div style={{ flex: 1, overflow: "auto", padding: isMobile ? 12 : 24 }}>
+            <div style={{ maxWidth: 1200, margin: "0 auto" }}>
+              <CalendarPanel groupId={groupId} isPrivileged={isPrivileged} isAdmin={isAdmin} />
+            </div>
           </div>
         ) : activeTab === "meetings" ? (
           <div style={{ display: "flex", flex: 1, overflow: "hidden", minWidth: 0 }}>
@@ -239,8 +290,7 @@ export default function DashboardGroupPage() {
                 overflow: "auto",
                 padding: isMobile ? 12 : 24,
                 minWidth: 0,
-                display:
-                  isMobile && selectedMeetingId && chatSidebarOpen ? "none" : "block",
+                display: isMobile && selectedMeetingId && chatSidebarOpen ? "none" : "block",
               }}
             >
               <div style={{ maxWidth: 1200, margin: "0 auto" }}>

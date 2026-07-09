@@ -1,14 +1,15 @@
-import { useAuthStore } from "@/stores/auth-store";
 import { BASE_URL, resolveApiUrl } from "@/lib/base-url";
 import type {
+  CalendarOccurrence,
+  ChatMessage,
+  FileWithUrl,
+  FolderDoc,
   Group,
   Meeting,
   MobileMeetingJoinResponse,
   StatusPollResponse,
-  ChatMessage,
-  FileWithUrl,
-  FolderDoc,
 } from "@/lib/types";
+import { useAuthStore } from "@/stores/auth-store";
 
 export { BASE_URL, resolveApiUrl };
 
@@ -17,10 +18,7 @@ function describeNetworkError(error: unknown, url: string) {
   return `Network request failed for ${url}. BASE_URL=${BASE_URL}. Original error: ${message}`;
 }
 
-export async function fetchWithAuth(
-  path: string,
-  options: RequestInit = {}
-): Promise<Response> {
+export async function fetchWithAuth(path: string, options: RequestInit = {}): Promise<Response> {
   const token = useAuthStore.getState().token;
 
   const headers: Record<string, string> = {
@@ -78,36 +76,28 @@ export const filesApi = {
   listFiles: (groupId: string, folderId?: string | null) => {
     const params = folderId ? `?folderId=${encodeURIComponent(folderId)}` : "";
     return apiFetch<FileWithUrl[]>(`/api/mobile/groups/${groupId}/files${params}`).then((files) =>
-      files.map((file) => ({ ...file, url: resolveApiUrl(file.url) }))
+      files.map((file) => ({ ...file, url: resolveApiUrl(file.url) })),
     );
   },
   listFolders: (groupId: string, parentId?: string | null) => {
     const params = parentId ? `?parentId=${encodeURIComponent(parentId)}` : "";
     return apiFetch<FolderDoc[]>(`/api/mobile/groups/${groupId}/folders${params}`);
   },
-  downloadUrl: (fileId: string) =>
-    resolveApiUrl(`/api/files?id=${encodeURIComponent(fileId)}`),
+  downloadUrl: (fileId: string) => resolveApiUrl(`/api/files?id=${encodeURIComponent(fileId)}`),
 };
 
 export const meetingsApi = {
-  list: (groupId: string) =>
-    apiFetch<Meeting[]>(`/api/meetings?groupId=${groupId}`),
+  list: (groupId: string) => apiFetch<Meeting[]>(`/api/meetings?groupId=${groupId}`),
   join: (meetingId: string, participantName: string) =>
-    apiFetch<MobileMeetingJoinResponse>(
-      `/api/mobile/meetings/${meetingId}/join`,
-      {
-        method: "POST",
-        body: JSON.stringify({ participantName }),
-      }
-    ),
+    apiFetch<MobileMeetingJoinResponse>(`/api/mobile/meetings/${meetingId}/join`, {
+      method: "POST",
+      body: JSON.stringify({ participantName }),
+    }),
   pollStatus: (meetingId: string, participantName: string) =>
-    apiFetch<StatusPollResponse>(
-      `/api/mobile/meetings/${meetingId}/status`,
-      {
-        method: "POST",
-        body: JSON.stringify({ participantName }),
-      }
-    ),
+    apiFetch<StatusPollResponse>(`/api/mobile/meetings/${meetingId}/status`, {
+      method: "POST",
+      body: JSON.stringify({ participantName }),
+    }),
   chatHistory: (meetingId: string) =>
     apiFetch<ChatMessage[]>(`/api/mobile/meetings/${meetingId}/chat`),
   sendChat: (meetingId: string, content: string) =>
@@ -116,17 +106,27 @@ export const meetingsApi = {
       body: JSON.stringify({ content }),
     }),
   toggleReaction: (messageId: string, emoji: string) =>
-    apiFetch<{ reactions: ChatMessage["reactions"] }>(
-      `/api/mobile/chat/reactions`,
-      {
-        method: "POST",
-        body: JSON.stringify({ messageId, emoji }),
-      }
-    ),
+    apiFetch<{ reactions: ChatMessage["reactions"] }>(`/api/mobile/chat/reactions`, {
+      method: "POST",
+      body: JSON.stringify({ messageId, emoji }),
+    }),
   meetingFiles: (meetingId: string, folderId?: string | null) => {
     const params = folderId ? `?folderId=${encodeURIComponent(folderId)}` : "";
-    return apiFetch<FileWithUrl[]>(`/api/mobile/meetings/${meetingId}/files${params}`).then((files) =>
-      files.map((file) => ({ ...file, url: resolveApiUrl(file.url) }))
+    return apiFetch<FileWithUrl[]>(`/api/mobile/meetings/${meetingId}/files${params}`).then(
+      (files) => files.map((file) => ({ ...file, url: resolveApiUrl(file.url) })),
     );
+  },
+};
+
+export const calendarApi = {
+  /** GET /api/calendar?groupId=&from=&to= — read-only, expanded occurrences
+   *  sorted by start (see app/api/calendar/route.ts on the web side). */
+  fetchFeed: (groupId: string, from: Date, to: Date) => {
+    const params = new URLSearchParams({
+      groupId,
+      from: from.toISOString(),
+      to: to.toISOString(),
+    });
+    return apiFetch<CalendarOccurrence[]>(`/api/calendar?${params.toString()}`);
   },
 };

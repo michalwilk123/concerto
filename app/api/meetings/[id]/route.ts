@@ -1,8 +1,23 @@
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
+import { IANAZone } from "luxon";
+import { nanoid } from "nanoid";
 import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { meeting } from "@/db/schema";
-import { requireAdmin, requireGroupTeacher } from "@/lib/auth-helpers";
+import { groupMember, meeting, meetingParticipant } from "@/db/schema";
+import { requireAdmin, requireGroupMember, requireGroupTeacher } from "@/lib/auth-helpers";
+import { renameLinkedFolderIfPresent } from "@/lib/services/meeting-files-service";
+import type { AccessPolicy, EntryPolicy } from "@/lib/services/meeting-gates";
+
+const ACCESS_POLICIES: AccessPolicy[] = ["link", "signed_in", "assigned"];
+const ENTRY_POLICIES: EntryPolicy[] = ["after_host", "at_start", "anytime"];
+
+async function getParticipantUserIds(meetingId: string): Promise<string[]> {
+  const rows = await db
+    .select({ userId: meetingParticipant.userId })
+    .from(meetingParticipant)
+    .where(eq(meetingParticipant.meetingId, meetingId));
+  return rows.map((r) => r.userId);
+}
 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -12,7 +27,12 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
   }
 
-  return NextResponse.json(row);
+  const { error } = await requireGroupMember(row.groupId);
+  if (error) return error;
+
+  const participantUserIds = await getParticipantUserIds(id);
+
+  return NextResponse.json({ ...row, participantUserIds });
 }
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -24,10 +44,19 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   }
 
   const body = await request.json();
-  const { isPublic, requiresApproval, name } = body;
+  const { requiresApproval, name, entryPolicy, scheduleTimezone, participantUserIds } = body;
 
-  if (isPublic !== undefined && typeof isPublic !== "boolean") {
-    return NextResponse.json({ error: "isPublic must be a boolean" }, { status: 400 });
+  // Backward compat: legacy clients may still send `isPublic` instead of `accessPolicy`.
+  let accessPolicy: AccessPolicy | undefined = body.accessPolicy;
+  if (accessPolicy === undefined && body.isPublic !== undefined) {
+    accessPolicy = body.isPublic === true ? "link" : "signed_in";
+  }
+
+  if (accessPolicy !== undefined && !ACCESS_POLICIES.includes(accessPolicy)) {
+    return NextResponse.json({ error: "Invalid accessPolicy" }, { status: 400 });
+  }
+  if (entryPolicy !== undefined && !ENTRY_POLICIES.includes(entryPolicy)) {
+    return NextResponse.json({ error: "Invalid entryPolicy" }, { status: 400 });
   }
   if (requiresApproval !== undefined && typeof requiresApproval !== "boolean") {
     return NextResponse.json({ error: "requiresApproval must be a boolean" }, { status: 400 });
@@ -35,7 +64,108 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   if (name !== undefined && (typeof name !== "string" || !name.trim())) {
     return NextResponse.json({ error: "name must be a non-empty string" }, { status: 400 });
   }
-  if (isPublic === undefined && requiresApproval === undefined && name === undefined) {
+
+  // scheduledStart/scheduledEnd/scheduleTimezone: undefined = leave unchanged, null = clear.
+  let scheduledStart: Date | null | undefined;
+  if ("scheduledStart" in body) {
+    if (body.scheduledStart === null) {
+      scheduledStart = null;
+    } else {
+      const parsed = new Date(body.scheduledStart);
+      if (typeof body.scheduledStart !== "string" || Number.isNaN(parsed.getTime())) {
+        return NextResponse.json(
+          { error: "scheduledStart must be a valid ISO date string" },
+          { status: 400 },
+        );
+      }
+      scheduledStart = parsed;
+    }
+  }
+
+  let scheduledEnd: Date | null | undefined;
+  if ("scheduledEnd" in body) {
+    if (body.scheduledEnd === null) {
+      scheduledEnd = null;
+    } else {
+      const parsed = new Date(body.scheduledEnd);
+      if (typeof body.scheduledEnd !== "string" || Number.isNaN(parsed.getTime())) {
+        return NextResponse.json(
+          { error: "scheduledEnd must be a valid ISO date string" },
+          { status: 400 },
+        );
+      }
+      scheduledEnd = parsed;
+    }
+  }
+
+  const effectiveStart = scheduledStart !== undefined ? scheduledStart : row.scheduledStart;
+  const effectiveEnd = scheduledEnd !== undefined ? scheduledEnd : row.scheduledEnd;
+  if (effectiveStart && effectiveEnd && effectiveEnd.getTime() < effectiveStart.getTime()) {
+    return NextResponse.json(
+      { error: "scheduledEnd must not be before scheduledStart" },
+      { status: 400 },
+    );
+  }
+
+  let scheduleTimezoneValue: string | null | undefined;
+  if (scheduledStart !== undefined) {
+    if (scheduledStart === null) {
+      scheduleTimezoneValue = null;
+    } else {
+      const tz = scheduleTimezone ?? row.scheduleTimezone;
+      if (typeof tz !== "string" || !IANAZone.isValidZone(tz)) {
+        return NextResponse.json(
+          {
+            error:
+              "scheduleTimezone is required and must be a valid IANA zone when scheduledStart is set",
+          },
+          { status: 400 },
+        );
+      }
+      scheduleTimezoneValue = tz;
+    }
+  } else if (scheduleTimezone !== undefined) {
+    if (scheduleTimezone === null) {
+      scheduleTimezoneValue = null;
+    } else if (!IANAZone.isValidZone(scheduleTimezone)) {
+      return NextResponse.json(
+        { error: "scheduleTimezone must be a valid IANA zone" },
+        { status: 400 },
+      );
+    } else if (!row.scheduledStart) {
+      return NextResponse.json(
+        { error: "scheduleTimezone can only be set together with scheduledStart" },
+        { status: 400 },
+      );
+    } else {
+      scheduleTimezoneValue = scheduleTimezone;
+    }
+  }
+
+  let participantIds: string[] | undefined;
+  if (participantUserIds !== undefined) {
+    if (
+      !Array.isArray(participantUserIds) ||
+      participantUserIds.some((pid) => typeof pid !== "string")
+    ) {
+      return NextResponse.json(
+        { error: "participantUserIds must be an array of strings" },
+        { status: 400 },
+      );
+    }
+    participantIds = [...new Set(participantUserIds)];
+  }
+
+  if (
+    accessPolicy === undefined &&
+    entryPolicy === undefined &&
+    requiresApproval === undefined &&
+    name === undefined &&
+    scheduledStart === undefined &&
+    scheduledEnd === undefined &&
+    scheduleTimezoneValue === undefined &&
+    participantIds === undefined
+  ) {
     return NextResponse.json({ error: "No fields to update" }, { status: 400 });
   }
 
@@ -46,14 +176,55 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     if (adminError) return adminError;
   }
 
-  const updateData: Record<string, boolean | string> = {};
-  if (isPublic !== undefined) updateData.isPublic = isPublic;
+  if (participantIds && participantIds.length > 0) {
+    const members = await db
+      .select({ userId: groupMember.userId })
+      .from(groupMember)
+      .where(
+        and(eq(groupMember.groupId, row.groupId), inArray(groupMember.userId, participantIds)),
+      );
+    const memberIds = new Set(members.map((m) => m.userId));
+    const invalid = participantIds.filter((pid) => !memberIds.has(pid));
+    if (invalid.length > 0) {
+      return NextResponse.json(
+        { error: `participantUserIds must all be members of the group: ${invalid.join(", ")}` },
+        { status: 400 },
+      );
+    }
+  }
+
+  const updateData: Record<string, boolean | string | Date | null> = {};
+  if (accessPolicy !== undefined) updateData.accessPolicy = accessPolicy;
+  if (entryPolicy !== undefined) updateData.entryPolicy = entryPolicy;
   if (requiresApproval !== undefined) updateData.requiresApproval = requiresApproval;
   if (name !== undefined) updateData.name = name.trim();
+  if (scheduledStart !== undefined) updateData.scheduledStart = scheduledStart;
+  if (scheduledEnd !== undefined) updateData.scheduledEnd = scheduledEnd;
+  if (scheduleTimezoneValue !== undefined) updateData.scheduleTimezone = scheduleTimezoneValue;
 
-  const [updated] = await db.update(meeting).set(updateData).where(eq(meeting.id, id)).returning();
+  const updated = await db.transaction(async (tx) => {
+    let updatedRow = row;
+    if (Object.keys(updateData).length > 0) {
+      [updatedRow] = await tx.update(meeting).set(updateData).where(eq(meeting.id, id)).returning();
+    }
+    if (participantIds !== undefined) {
+      await tx.delete(meetingParticipant).where(eq(meetingParticipant.meetingId, id));
+      if (participantIds.length > 0) {
+        await tx
+          .insert(meetingParticipant)
+          .values(participantIds.map((userId) => ({ id: nanoid(), meetingId: id, userId })));
+      }
+    }
+    return updatedRow;
+  });
 
-  return NextResponse.json(updated);
+  if (name !== undefined) {
+    await renameLinkedFolderIfPresent(id, name.trim());
+  }
+
+  const finalParticipantUserIds = await getParticipantUserIds(id);
+
+  return NextResponse.json({ ...updated, participantUserIds: finalParticipantUserIds });
 }
 
 export async function DELETE(

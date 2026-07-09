@@ -1,36 +1,38 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { folder, meeting } from "@/db/schema";
+import { folder } from "@/db/schema";
 import { requireGroupMember, requireGroupTeacher } from "@/lib/auth-helpers";
+import {
+  getMeetingFolderContext,
+  getOrCreateMeetingFolder,
+} from "@/lib/services/meeting-files-service";
 
-async function getMeetingGroupId(meetingId: string): Promise<string | null> {
-  const [row] = await db
-    .select({ groupId: meeting.groupId })
-    .from(meeting)
-    .where(eq(meeting.id, meetingId))
-    .limit(1);
-  return row?.groupId ?? null;
-}
+// See app/api/meeting-files/route.ts for the design note: meeting folders are
+// plain group folders parented under Repertoires/<meeting name>
+// (meeting.filesFolderId), lazily created on first write.
 
 export async function GET(req: NextRequest) {
   const { searchParams } = req.nextUrl;
   const meetingId = searchParams.get("meetingId");
   if (!meetingId) return NextResponse.json({ error: "meetingId is required" }, { status: 400 });
 
-  const groupId = await getMeetingGroupId(meetingId);
-  if (!groupId) return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
+  const context = await getMeetingFolderContext(meetingId);
+  if (!context) return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
 
-  const { error } = await requireGroupMember(groupId);
+  const { error } = await requireGroupMember(context.groupId);
   if (error) return error;
 
-  const parentId = searchParams.get("parentId") || null;
-  const whereClause = parentId
-    ? and(eq(folder.meetingId, meetingId), eq(folder.parentId, parentId))
-    : and(eq(folder.meetingId, meetingId), isNull(folder.parentId));
+  // Explicit parentId (browsing a subfolder) or the meeting's own root
+  // folder. No folder yet -> nothing to list (read-only, no lazy creation).
+  const parentId = searchParams.get("parentId") || context.folderId;
+  if (!parentId) return NextResponse.json([]);
 
-  const folders = await db.select().from(folder).where(whereClause);
+  const folders = await db
+    .select()
+    .from(folder)
+    .where(and(eq(folder.groupId, context.groupId), eq(folder.parentId, parentId)));
   return NextResponse.json(folders);
 }
 
@@ -42,19 +44,27 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Folder name is required" }, { status: 400 });
   }
 
-  const groupId = await getMeetingGroupId(meetingId);
-  if (!groupId) return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
+  const context = await getMeetingFolderContext(meetingId);
+  if (!context) return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
 
-  const { error } = await requireGroupTeacher(groupId);
+  const { error } = await requireGroupTeacher(context.groupId);
   if (error) return error;
 
-  const trimmedName = name.trim();
-  const parentCondition = parentId ? eq(folder.parentId, parentId) : isNull(folder.parentId);
+  // Explicit parentId or the meeting's own root folder, lazily created here
+  // since this is a write path.
+  const effectiveParentId = parentId || (await getOrCreateMeetingFolder(meetingId)).folderId;
 
+  const trimmedName = name.trim();
   const existing = await db
     .select({ id: folder.id })
     .from(folder)
-    .where(and(eq(folder.meetingId, meetingId), eq(folder.name, trimmedName), parentCondition))
+    .where(
+      and(
+        eq(folder.groupId, context.groupId),
+        sql`lower(${folder.name}) = lower(${trimmedName})`,
+        eq(folder.parentId, effectiveParentId),
+      ),
+    )
     .limit(1);
 
   if (existing.length > 0) {
@@ -69,9 +79,9 @@ export async function POST(req: NextRequest) {
     .values({
       id: nanoid(),
       name: trimmedName,
-      groupId,
-      parentId: parentId || null,
-      meetingId,
+      groupId: context.groupId,
+      parentId: effectiveParentId,
+      meetingId: null,
     })
     .returning();
 

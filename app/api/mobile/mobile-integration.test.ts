@@ -72,7 +72,7 @@ beforeAll(async () => {
     id: MEETING_ID,
     name: "Mobile Test Meeting",
     groupId: GROUP_ID,
-    isPublic: false,
+    accessPolicy: "signed_in",
     requiresApproval: false,
   });
 });

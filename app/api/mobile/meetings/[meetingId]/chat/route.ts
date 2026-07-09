@@ -3,6 +3,7 @@ import { nanoid } from "nanoid";
 import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { chatMessage, chatReaction, meeting } from "@/db/schema";
+import { requireMeetingAssignedAccess } from "@/lib/api-helpers";
 import { requireAuth, requireGroupMember } from "@/lib/auth-helpers";
 import {
   isChatRateLimited,
@@ -41,7 +42,11 @@ export async function GET(
   // Session and meeting lookups are independent — run them in parallel.
   const [rawSession, [mtg]] = await Promise.all([
     getSessionFromRequest(req),
-    db.select({ groupId: meeting.groupId }).from(meeting).where(eq(meeting.id, meetingId)).limit(1),
+    db
+      .select({ groupId: meeting.groupId, accessPolicy: meeting.accessPolicy })
+      .from(meeting)
+      .where(eq(meeting.id, meetingId))
+      .limit(1),
   ]);
   const { error: authError, session } = await requireAuth(rawSession);
   if (authError) return authError;
@@ -52,6 +57,15 @@ export async function GET(
 
   const { error } = await requireGroupMember(mtg.groupId, session);
   if (error) return error;
+
+  const assignedError = await requireMeetingAssignedAccess({
+    meetingId,
+    groupId: mtg.groupId,
+    accessPolicy: mtg.accessPolicy,
+    userId: session.user.id,
+    userRole: session.user.role,
+  });
+  if (assignedError) return assignedError;
 
   const rawLimit = Number(req.nextUrl.searchParams.get("limit") ?? DEFAULT_LIMIT);
   const limit = Number.isFinite(rawLimit)
@@ -126,7 +140,11 @@ export async function POST(
   // Session and meeting lookups are independent — run them in parallel.
   const [rawSession, [mtg]] = await Promise.all([
     getSessionFromRequest(req),
-    db.select({ groupId: meeting.groupId }).from(meeting).where(eq(meeting.id, meetingId)).limit(1),
+    db
+      .select({ groupId: meeting.groupId, accessPolicy: meeting.accessPolicy })
+      .from(meeting)
+      .where(eq(meeting.id, meetingId))
+      .limit(1),
   ]);
   const { error: authError, session } = await requireAuth(rawSession);
   if (authError) return authError;
@@ -137,6 +155,15 @@ export async function POST(
 
   const { error } = await requireGroupMember(mtg.groupId, session);
   if (error) return error;
+
+  const assignedError = await requireMeetingAssignedAccess({
+    meetingId,
+    groupId: mtg.groupId,
+    accessPolicy: mtg.accessPolicy,
+    userId: session.user.id,
+    userRole: session.user.role,
+  });
+  if (assignedError) return assignedError;
 
   if (isChatRateLimited(session.user.id, meetingId, MIN_MESSAGE_INTERVAL_MS)) {
     return NextResponse.json({ error: "You are sending messages too quickly" }, { status: 429 });

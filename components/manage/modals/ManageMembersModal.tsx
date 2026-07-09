@@ -69,8 +69,10 @@ export function ManageMembersModal({ group, onClose }: ManageMembersModalProps) 
   }, [group, fetchMembers]);
 
   useEffect(() => {
+    let ignore = false;
     if (!search.trim()) {
       setSearchResults([]);
+      setSearching(false);
       return;
     }
     if (debounceRef.current) clearTimeout(debounceRef.current);
@@ -78,15 +80,17 @@ export function ManageMembersModal({ group, onClose }: ManageMembersModalProps) 
       setSearching(true);
       try {
         const results = await usersApi.search(search.trim());
+        if (ignore) return;
         const memberIds = new Set((members ?? []).map((m) => m.userId));
         setSearchResults(results.filter((u) => !memberIds.has(u.id)));
       } catch {
         // ignore
       } finally {
-        setSearching(false);
+        if (!ignore) setSearching(false);
       }
     }, 300);
     return () => {
+      ignore = true;
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
   }, [search, members]);

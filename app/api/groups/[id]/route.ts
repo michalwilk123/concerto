@@ -1,13 +1,13 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { group } from "@/db/schema";
+import { group, groupMember } from "@/db/schema";
 import { requireAdmin, requireGroupMember } from "@/lib/auth-helpers";
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
 
-  const { error } = await requireGroupMember(id);
+  const { error, session } = await requireGroupMember(id);
   if (error) return error;
 
   const [g] = await db.select().from(group).where(eq(group.id, id)).limit(1);
@@ -15,7 +15,20 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: "Group not found" }, { status: 404 });
   }
 
-  return NextResponse.json(g);
+  // The viewer's own per-group membership role — distinct from the global
+  // `user.role`. A global teacher/admin may only be a 'student' member of
+  // this specific group (or not a member at all), and a global student may
+  // be this group's 'teacher'; UI privilege checks must key off this, not
+  // the global role, to match what the backend (requireGroupTeacher) actually
+  // enforces. Null when the viewer has no membership row (e.g. a global
+  // admin who was never added as a member).
+  const [membership] = await db
+    .select({ role: groupMember.role })
+    .from(groupMember)
+    .where(and(eq(groupMember.groupId, id), eq(groupMember.userId, session.user.id)))
+    .limit(1);
+
+  return NextResponse.json({ ...g, myRole: membership?.role ?? null });
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {

@@ -1,18 +1,18 @@
 import { eq } from "drizzle-orm";
 import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { folder, meeting } from "@/db/schema";
+import { folder } from "@/db/schema";
 import { requireGroupTeacher } from "@/lib/auth-helpers";
-import { deleteFileById, parseFileId } from "@/lib/services/file-service";
 import { deleteObjects, listObjects } from "@/lib/s3-client";
+import { deleteFileById, parseFileId } from "@/lib/services/file-service";
 
 interface BulkItem {
   type: "file" | "folder";
   id: string;
 }
 
-async function deleteMeetingFolderRecursive(folderId: string, meetingId: string) {
-  const prefix = `meetings/${meetingId}/${folderId}/`;
+async function deleteFolderRecursive(folderId: string, groupId: string) {
+  const prefix = `${groupId}/${folderId}/`;
   const objects = await listObjects(prefix);
   if (objects.length > 0) {
     await deleteObjects(objects.map((o) => o.key));
@@ -20,7 +20,7 @@ async function deleteMeetingFolderRecursive(folderId: string, meetingId: string)
 
   const children = await db.select().from(folder).where(eq(folder.parentId, folderId));
   for (const child of children) {
-    await deleteMeetingFolderRecursive(child.id, meetingId);
+    await deleteFolderRecursive(child.id, groupId);
   }
 
   await db.delete(folder).where(eq(folder.id, folderId));
@@ -34,28 +34,31 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "items is required" }, { status: 400 });
   }
 
-  // Determine meetingId from first item
-  let meetingId: string | null = null;
+  // Determine groupId from the first resolvable item.
+  let groupId: string | null = null;
   for (const item of items) {
     if (item.type === "file") {
       const parsed = parseFileId(item.id);
-      if (parsed?.meetingId) { meetingId = parsed.meetingId; break; }
+      if (parsed?.groupId) {
+        groupId = parsed.groupId;
+        break;
+      }
     } else {
-      const [f] = await db.select({ meetingId: folder.meetingId }).from(folder).where(eq(folder.id, item.id)).limit(1);
-      if (f?.meetingId) { meetingId = f.meetingId; break; }
+      const [f] = await db
+        .select({ groupId: folder.groupId })
+        .from(folder)
+        .where(eq(folder.id, item.id))
+        .limit(1);
+      if (f) {
+        groupId = f.groupId;
+        break;
+      }
     }
   }
 
-  if (!meetingId) return NextResponse.json({ error: "Could not determine meeting" }, { status: 400 });
+  if (!groupId) return NextResponse.json({ error: "Could not determine group" }, { status: 400 });
 
-  const [meetingRow] = await db
-    .select({ groupId: meeting.groupId })
-    .from(meeting)
-    .where(eq(meeting.id, meetingId))
-    .limit(1);
-  if (!meetingRow) return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
-
-  const { error } = await requireGroupTeacher(meetingRow.groupId);
+  const { error } = await requireGroupTeacher(groupId);
   if (error) return error;
 
   const deleted: string[] = [];
@@ -68,8 +71,11 @@ export async function POST(req: NextRequest) {
         deleted.push(item.id);
       } else {
         const [f] = await db.select().from(folder).where(eq(folder.id, item.id)).limit(1);
-        if (!f) { errors.push({ id: item.id, error: "Folder not found" }); continue; }
-        await deleteMeetingFolderRecursive(item.id, meetingId);
+        if (!f) {
+          errors.push({ id: item.id, error: "Folder not found" });
+          continue;
+        }
+        await deleteFolderRecursive(item.id, f.groupId);
         deleted.push(item.id);
       }
     } catch (err) {

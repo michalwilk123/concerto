@@ -95,6 +95,7 @@ export function UsersTable({ openModal, refreshKey }: UsersTableProps) {
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [error, setError] = useState<string | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const fetchGenerationRef = useRef(0);
 
   const handleSearchChange = useCallback((value: string) => {
     setSearch(value);
@@ -106,6 +107,7 @@ export function UsersTable({ openModal, refreshKey }: UsersTableProps) {
   }, []);
 
   const fetchUsers = useCallback(async () => {
+    const generation = ++fetchGenerationRef.current;
     setError(null);
     try {
       const res = await adminApi.listUsers({
@@ -115,9 +117,11 @@ export function UsersTable({ openModal, refreshKey }: UsersTableProps) {
         sortBy: sortField,
         sortDir,
       });
+      if (generation !== fetchGenerationRef.current) return;
       setUsers(res.users);
       setTotal(res.total);
     } catch (e) {
+      if (generation !== fetchGenerationRef.current) return;
       setError(e instanceof Error ? e.message : t("manage.loadUsersFailed"));
     }
   }, [page, limit, debouncedSearch, sortField, sortDir, t]);

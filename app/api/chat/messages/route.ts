@@ -3,7 +3,7 @@ import { nanoid } from "nanoid";
 import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { chatMessage, chatReaction, meeting } from "@/db/schema";
-import { getOrRestoreRoom } from "@/lib/api-helpers";
+import { getOrRestoreRoom, requireMeetingAssignedAccess } from "@/lib/api-helpers";
 import { getSessionOrNull, requireAuth, requireGroupMember } from "@/lib/auth-helpers";
 import {
   isChatRateLimited,
@@ -43,7 +43,7 @@ export async function GET(req: NextRequest) {
   // Look up meeting (for groupId) and session in parallel — independent queries.
   const [[mtg], currentSession] = await Promise.all([
     db
-      .select({ groupId: meeting.groupId, isPublic: meeting.isPublic })
+      .select({ groupId: meeting.groupId, accessPolicy: meeting.accessPolicy })
       .from(meeting)
       .where(eq(meeting.id, meetingId))
       .limit(1),
@@ -54,10 +54,11 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
   }
 
+  const isLinkMeeting = mtg.accessPolicy === "link";
   let userId: string | null = null;
 
   if (currentSession) {
-    if (mtg.isPublic) {
+    if (isLinkMeeting) {
       const { error, session } = await requireAuth(currentSession);
       if (error) return error;
       userId = session.user.id;
@@ -65,9 +66,17 @@ export async function GET(req: NextRequest) {
       const { error, session } = await requireGroupMember(mtg.groupId, currentSession);
       if (error) return error;
       userId = session.user.id;
+      const assignedError = await requireMeetingAssignedAccess({
+        meetingId,
+        groupId: mtg.groupId,
+        accessPolicy: mtg.accessPolicy,
+        userId: session.user.id,
+        userRole: session.user.role,
+      });
+      if (assignedError) return assignedError;
     }
   } else {
-    if (!mtg.isPublic) {
+    if (!isLinkMeeting) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
     if (!participantName) {
@@ -157,7 +166,7 @@ export async function POST(req: NextRequest) {
   // Look up meeting (for groupId) and session in parallel — independent queries.
   const [[mtg], currentSession] = await Promise.all([
     db
-      .select({ groupId: meeting.groupId, isPublic: meeting.isPublic })
+      .select({ groupId: meeting.groupId, accessPolicy: meeting.accessPolicy })
       .from(meeting)
       .where(eq(meeting.id, meetingIdRaw))
       .limit(1),
@@ -171,10 +180,18 @@ export async function POST(req: NextRequest) {
   const { error: authError, session: authSession } = await requireAuth(currentSession);
   if (authError) return authError;
   let session = authSession;
-  if (!mtg.isPublic) {
+  if (mtg.accessPolicy !== "link") {
     const groupMemberResult = await requireGroupMember(mtg.groupId, authSession);
     if (groupMemberResult.error) return groupMemberResult.error;
     session = groupMemberResult.session;
+    const assignedError = await requireMeetingAssignedAccess({
+      meetingId: meetingIdRaw,
+      groupId: mtg.groupId,
+      accessPolicy: mtg.accessPolicy,
+      userId: session.user.id,
+      userRole: session.user.role,
+    });
+    if (assignedError) return assignedError;
   }
 
   if (isChatRateLimited(session.user.id, meetingIdRaw, MIN_MESSAGE_INTERVAL_MS)) {

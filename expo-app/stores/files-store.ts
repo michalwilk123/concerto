@@ -34,18 +34,23 @@ const initialState = {
   previewFile: null as FileWithUrl | null,
 };
 
+let contentsRequestGeneration = 0;
+
 export const useFilesStore = create<FilesState>((set, get) => ({
   ...initialState,
 
   fetchContents: async (groupId, folderId = null) => {
+    const requestGeneration = ++contentsRequestGeneration;
     set({ isLoading: true, error: null });
     try {
       const [files, folders] = await Promise.all([
         filesApi.listFiles(groupId, folderId),
         filesApi.listFolders(groupId, folderId),
       ]);
+      if (requestGeneration !== contentsRequestGeneration) return;
       set({ files, folders, currentFolderId: folderId, isLoading: false });
     } catch (e: any) {
+      if (requestGeneration !== contentsRequestGeneration) return;
       set({ isLoading: false, error: e.message });
     }
   },
@@ -76,7 +81,10 @@ export const useFilesStore = create<FilesState>((set, get) => ({
 
   setPreviewFile: (file) => set({ previewFile: file }),
 
-  reset: () => set(initialState),
+  reset: () => {
+    contentsRequestGeneration += 1;
+    set(initialState);
+  },
 
   // Reset breadcrumbs/preview when switching groups but keep the current
   // file/folder lists visible until the next fetch swaps them atomically —

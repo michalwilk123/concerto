@@ -9,19 +9,38 @@ import {
 } from "@/lib/auth-helpers";
 import {
   deleteFileById,
-  listMeetingFiles,
+  listGroupFiles,
   parseFileId,
   renameFileById,
-  uploadMeetingFile,
+  uploadGroupFile,
 } from "@/lib/services/file-service";
+import {
+  getMeetingFolderContext,
+  getOrCreateMeetingFolder,
+} from "@/lib/services/meeting-files-service";
 
-async function getMeetingGroupId(meetingId: string): Promise<string | null> {
-  const [row] = await db
-    .select({ groupId: meeting.groupId })
-    .from(meeting)
-    .where(eq(meeting.id, meetingId))
-    .limit(1);
-  return row?.groupId ?? null;
+// These routes keep their historical /api/meeting-files/** paths for client
+// compat (web FileBrowserPanel's meetingId mode calls them directly), but
+// meeting files are now plain group files: a meeting's "files tab" is really
+// just the group-namespace folder Repertoires/<meeting name>
+// (meeting.filesFolderId), lazily created on first write. Reads/writes below
+// delegate to the same file-service functions the plain /api/files routes
+// use — the only meeting-specific step is resolving `meetingId` -> folder id.
+
+async function resolveGroupId(parsed: {
+  groupId: string | null;
+  meetingId: string | null;
+}): Promise<string | null> {
+  if (parsed.groupId) return parsed.groupId;
+  if (parsed.meetingId) {
+    const [row] = await db
+      .select({ groupId: meeting.groupId })
+      .from(meeting)
+      .where(eq(meeting.id, parsed.meetingId))
+      .limit(1);
+    return row?.groupId ?? null;
+  }
+  return null;
 }
 
 export async function GET(req: NextRequest) {
@@ -29,14 +48,19 @@ export async function GET(req: NextRequest) {
   const meetingId = searchParams.get("meetingId");
   if (!meetingId) return NextResponse.json({ error: "meetingId is required" }, { status: 400 });
 
-  const groupId = await getMeetingGroupId(meetingId);
-  if (!groupId) return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
+  const context = await getMeetingFolderContext(meetingId);
+  if (!context) return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
 
-  const { error } = await requireGroupMember(groupId);
+  const { error } = await requireGroupMember(context.groupId);
   if (error) return error;
 
-  const folderId = searchParams.get("folderId") || null;
-  const files = await listMeetingFiles({ meetingId, folderId });
+  // Explicit folderId (browsing a subfolder) or the meeting's own root folder.
+  // If the meeting has no folder yet (nothing ever created), there's nothing
+  // to list — read-only, so we must not lazily create it here.
+  const folderId = searchParams.get("folderId") || context.folderId;
+  if (!folderId) return NextResponse.json([]);
+
+  const files = await listGroupFiles({ groupId: context.groupId, folderId });
   return NextResponse.json(files);
 }
 
@@ -44,22 +68,22 @@ export async function POST(req: NextRequest) {
   const formData = await req.formData();
   const meetingId = formData.get("meetingId") as string | null;
   const uploadedFile = formData.get("file") as File | null;
-  const folderId = (formData.get("folderId") as string | null) || null;
+  const explicitFolderId = (formData.get("folderId") as string | null) || null;
 
   if (!meetingId) return NextResponse.json({ error: "meetingId is required" }, { status: 400 });
   if (!uploadedFile) return NextResponse.json({ error: "No file provided" }, { status: 400 });
 
-  const groupId = await getMeetingGroupId(meetingId);
-  if (!groupId) return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
+  const context = await getMeetingFolderContext(meetingId);
+  if (!context) return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
 
-  const { error, session } = await requireGroupUploadAccess(groupId);
+  const { error, session } = await requireGroupUploadAccess(context.groupId);
   if (error) return error;
 
   try {
-    const fileDoc = await uploadMeetingFile({
+    const folderId = explicitFolderId ?? (await getOrCreateMeetingFolder(meetingId)).folderId;
+    const fileDoc = await uploadGroupFile({
       file: uploadedFile,
-      meetingId,
-      groupId,
+      groupId: context.groupId,
       folderId,
       uploadedById: session?.user.id ?? null,
     });
@@ -76,12 +100,10 @@ export async function DELETE(req: NextRequest) {
   if (!id) return NextResponse.json({ error: "id is required" }, { status: 400 });
 
   const parsed = parseFileId(id);
-  if (!parsed || !parsed.meetingId) {
-    return NextResponse.json({ error: "Invalid meeting file id" }, { status: 400 });
-  }
+  if (!parsed) return NextResponse.json({ error: "Invalid file id" }, { status: 400 });
 
-  const groupId = await getMeetingGroupId(parsed.meetingId);
-  if (!groupId) return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
+  const groupId = await resolveGroupId(parsed);
+  if (!groupId) return NextResponse.json({ error: "File not found" }, { status: 404 });
 
   const { error } = await requireGroupTeacher(groupId);
   if (error) return error;
@@ -103,12 +125,10 @@ export async function PATCH(req: NextRequest) {
   }
 
   const parsed = parseFileId(id);
-  if (!parsed || !parsed.meetingId) {
-    return NextResponse.json({ error: "Invalid meeting file id" }, { status: 400 });
-  }
+  if (!parsed) return NextResponse.json({ error: "Invalid file id" }, { status: 400 });
 
-  const groupId = await getMeetingGroupId(parsed.meetingId);
-  if (!groupId) return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
+  const groupId = await resolveGroupId(parsed);
+  if (!groupId) return NextResponse.json({ error: "File not found" }, { status: 404 });
 
   const { error } = await requireGroupTeacher(groupId);
   if (error) return error;

@@ -28,9 +28,10 @@ import type { Meeting } from "@/types/meeting";
 // Column tracks sum to 920 so the table lines up with the manage tables
 // (920 + 40px padding === MANAGE_TABLE_MIN_WIDTH). The two setting selects only
 // hold short values (Yes/No, Anyone/Group only), so their columns are narrow and
-// the freed width goes to the Name column. The "Needs approval" column gets a bit
-// more width so its header stays on one line.
-const MEETINGS_TABLE_COLUMNS = "350px 150px 130px 100px 190px";
+// the freed width goes to the Name and Scheduled columns. The "Needs approval"
+// column gets a bit more width so its header stays on one line. The Actions
+// column fits Join + Edit + Delete.
+const MEETINGS_TABLE_COLUMNS = "215px 115px 160px 115px 95px 220px";
 
 // Fixed width for the two setting selects so they hug their short values
 // (Yes/No, Anyone/Group only) instead of stretching to fill the column.
@@ -55,6 +56,56 @@ function formatDate(iso: string): string {
   });
 }
 
+/** Scheduled start rendered in the viewer's local timezone, with the meeting's own
+ *  schedule timezone shown secondary when it differs from the viewer's. */
+function ScheduledCell({ meeting, t }: { meeting: Meeting; t: (key: string) => string }) {
+  if (!meeting.scheduledStart) {
+    return (
+      <Typography variant="meta" tone="tertiary">
+        {t("meetings.scheduleNotSet")}
+      </Typography>
+    );
+  }
+  const viewerZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const showZone = meeting.scheduleTimezone && meeting.scheduleTimezone !== viewerZone;
+  return (
+    <div style={{ minWidth: 0 }}>
+      <Typography variant="meta" tone="secondary" style={{ display: "block" }}>
+        {formatDate(meeting.scheduledStart)}
+      </Typography>
+      {showZone && (
+        <Typography variant="tiny" tone="tertiary" truncate style={{ display: "block" }}>
+          {meeting.scheduleTimezone}
+        </Typography>
+      )}
+    </div>
+  );
+}
+
+// The visibility Select's option values are UI-only labels ("anyone" / "group"
+// / "assigned"); these map them to/from the actual stored accessPolicy so an
+// 'assigned' meeting round-trips correctly instead of being silently
+// downgraded to 'link' or 'signed_in' by any interaction with the control.
+type VisibilityValue = "anyone" | "group" | "assigned";
+
+function accessPolicyToVisibilityValue(policy: Meeting["accessPolicy"]): VisibilityValue {
+  if (policy === "link") return "anyone";
+  if (policy === "assigned") return "assigned";
+  return "group";
+}
+
+function visibilityValueToAccessPolicy(value: string): Meeting["accessPolicy"] {
+  if (value === "anyone") return "link";
+  if (value === "assigned") return "assigned";
+  return "signed_in";
+}
+
+function visibilityLabel(policy: Meeting["accessPolicy"], t: (key: string) => string): string {
+  if (policy === "link") return t("meetings.visibilityAnyone");
+  if (policy === "assigned") return t("meetings.visibilityAssigned");
+  return t("meetings.visibilityGroup");
+}
+
 export function MeetingsPanel({
   groupId,
   selectedMeetingId,
@@ -68,7 +119,9 @@ export function MeetingsPanel({
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const [showCreateMeeting, setShowCreateMeeting] = useState(false);
+  const [editMeetingId, setEditMeetingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState("");
+  const setMeeting = useMeetingsStore((s) => s.setMeeting);
 
   useEffect(() => {
     fetchMeetings(groupId);
@@ -77,6 +130,7 @@ export function MeetingsPanel({
   const headers = [
     t("meetings.tableName"),
     t("meetings.tableCreated"),
+    t("meetings.tableScheduled"),
     t("meetings.tableNeedsApproval"),
     t("meetings.tableCanBeSeen"),
     t("meetings.tableActions"),
@@ -96,6 +150,14 @@ export function MeetingsPanel({
             fetchMeetings(groupId);
           }
         }}
+      />
+
+      <CreateMeetingModal
+        open={editMeetingId !== null}
+        onClose={() => setEditMeetingId(null)}
+        editMeetingId={editMeetingId ?? undefined}
+        editGroupId={groupId}
+        onUpdated={(updated) => setMeeting(updated)}
       />
 
       <div
@@ -143,7 +205,11 @@ export function MeetingsPanel({
           isPrivileged,
           onSelect: onSelectMeeting ? () => onSelectMeeting(m.id) : undefined,
           onJoin: () => router.push(`/meet/${m.id}`),
-          onPatch: async (patch: { isPublic?: boolean; requiresApproval?: boolean }) => {
+          onEdit: isPrivileged ? () => setEditMeetingId(m.id) : undefined,
+          onPatch: async (patch: {
+            accessPolicy?: Meeting["accessPolicy"];
+            requiresApproval?: boolean;
+          }) => {
             setActionError("");
             try {
               await patchMeeting(m.id, patch);
@@ -215,6 +281,7 @@ function MeetingRow({
   isPrivileged = true,
   onSelect,
   onJoin,
+  onEdit,
   onPatch,
   onDelete,
 }: {
@@ -224,7 +291,8 @@ function MeetingRow({
   isPrivileged?: boolean;
   onSelect?: () => void;
   onJoin: () => void;
-  onPatch: (patch: { isPublic?: boolean; requiresApproval?: boolean }) => void;
+  onEdit?: () => void;
+  onPatch: (patch: { accessPolicy?: Meeting["accessPolicy"]; requiresApproval?: boolean }) => void;
   onDelete: () => void;
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -239,6 +307,16 @@ function MeetingRow({
       onClick: onJoin,
     },
   ];
+
+  if (isPrivileged && onEdit && !confirmDelete) {
+    actionItems.push({
+      id: "edit",
+      label: t("meetings.editButton"),
+      ariaLabel: t("meetings.editTitle"),
+      quiet: true,
+      onClick: onEdit,
+    });
+  }
 
   if (isPrivileged) {
     if (confirmDelete) {
@@ -315,6 +393,8 @@ function MeetingRow({
         {formatDate(meeting.createdAt)}
       </Typography>
 
+      <ScheduledCell meeting={meeting} t={t} />
+
       {/* Needs approval → requiresApproval */}
       {isPrivileged ? (
         <div style={{ width: SETTING_SELECT_WIDTH }} onClick={(e) => e.stopPropagation()}>
@@ -337,12 +417,15 @@ function MeetingRow({
         </Typography>
       )}
 
-      {/* Can be seen → isPublic */}
+      {/* Can be seen → accessPolicy ('link' = anyone, 'assigned' = assigned only, else = group only) */}
       {isPrivileged ? (
         <div style={{ width: SETTING_SELECT_WIDTH }} onClick={(e) => e.stopPropagation()}>
           <Select
-            value={meeting.isPublic ? "anyone" : "group"}
-            onValueChange={(value) => onPatch({ isPublic: value === "anyone" })}
+            value={accessPolicyToVisibilityValue(meeting.accessPolicy)}
+            onValueChange={(value) => {
+              const nextPolicy = visibilityValueToAccessPolicy(value);
+              if (nextPolicy !== meeting.accessPolicy) onPatch({ accessPolicy: nextPolicy });
+            }}
           >
             <SelectTrigger variant="compact" aria-label={t("meetings.tableCanBeSeen")}>
               <SelectValue />
@@ -350,12 +433,13 @@ function MeetingRow({
             <SelectContent>
               <SelectItem value="anyone">{t("meetings.visibilityAnyone")}</SelectItem>
               <SelectItem value="group">{t("meetings.visibilityGroup")}</SelectItem>
+              <SelectItem value="assigned">{t("meetings.visibilityAssigned")}</SelectItem>
             </SelectContent>
           </Select>
         </div>
       ) : (
         <Typography variant="bodySm" tone="secondary">
-          {meeting.isPublic ? t("meetings.visibilityAnyone") : t("meetings.visibilityGroup")}
+          {visibilityLabel(meeting.accessPolicy, t)}
         </Typography>
       )}
 
@@ -383,6 +467,7 @@ function MeetingCard({
   isPrivileged = true,
   onSelect,
   onJoin,
+  onEdit,
   onPatch,
   onDelete,
 }: {
@@ -391,7 +476,8 @@ function MeetingCard({
   isPrivileged?: boolean;
   onSelect?: () => void;
   onJoin: () => void;
-  onPatch: (patch: { isPublic?: boolean; requiresApproval?: boolean }) => void;
+  onEdit?: () => void;
+  onPatch: (patch: { accessPolicy?: Meeting["accessPolicy"]; requiresApproval?: boolean }) => void;
   onDelete: () => void;
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -406,6 +492,16 @@ function MeetingCard({
       onClick: onJoin,
     },
   ];
+
+  if (isPrivileged && onEdit && !confirmDelete) {
+    actionItems.push({
+      id: "edit",
+      label: t("meetings.editButton"),
+      ariaLabel: t("meetings.editTitle"),
+      quiet: true,
+      onClick: onEdit,
+    });
+  }
 
   if (isPrivileged) {
     if (confirmDelete) {
@@ -462,6 +558,15 @@ function MeetingCard({
         </Typography>
       </div>
 
+      {meeting.scheduledStart && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <Typography variant="overline" tone="tertiary">
+            {t("meetings.tableScheduled")}
+          </Typography>
+          <ScheduledCell meeting={meeting} t={t} />
+        </div>
+      )}
+
       <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }} onClick={stop}>
           <Typography variant="overline" tone="tertiary">
@@ -496,8 +601,11 @@ function MeetingCard({
           {isPrivileged ? (
             <div style={{ width: 120 }}>
               <Select
-                value={meeting.isPublic ? "anyone" : "group"}
-                onValueChange={(value) => onPatch({ isPublic: value === "anyone" })}
+                value={accessPolicyToVisibilityValue(meeting.accessPolicy)}
+                onValueChange={(value) => {
+                  const nextPolicy = visibilityValueToAccessPolicy(value);
+                  if (nextPolicy !== meeting.accessPolicy) onPatch({ accessPolicy: nextPolicy });
+                }}
               >
                 <SelectTrigger variant="compact" aria-label={t("meetings.tableCanBeSeen")}>
                   <SelectValue />
@@ -505,12 +613,13 @@ function MeetingCard({
                 <SelectContent>
                   <SelectItem value="anyone">{t("meetings.visibilityAnyone")}</SelectItem>
                   <SelectItem value="group">{t("meetings.visibilityGroup")}</SelectItem>
+                  <SelectItem value="assigned">{t("meetings.visibilityAssigned")}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
           ) : (
             <Typography variant="bodySm" tone="secondary">
-              {meeting.isPublic ? t("meetings.visibilityAnyone") : t("meetings.visibilityGroup")}
+              {visibilityLabel(meeting.accessPolicy, t)}
             </Typography>
           )}
         </div>

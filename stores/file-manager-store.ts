@@ -53,6 +53,8 @@ interface FileManagerState {
   refreshExpanded: () => Promise<void>;
 }
 
+let fetchContentsRequestId = 0;
+
 export const useFileManagerStore = create<FileManagerState>((set, get) => ({
   files: [],
   folders: [],
@@ -87,7 +89,19 @@ export const useFileManagerStore = create<FileManagerState>((set, get) => ({
 
   fetchContents: async (folderId) => {
     const { currentGroupId, currentMeetingId } = get();
+    const requestedFolderId = folderId ?? null;
     if (!currentMeetingId && !currentGroupId) return;
+
+    const requestId = ++fetchContentsRequestId;
+    const isCurrentRequest = () => {
+      const state = get();
+      return (
+        requestId === fetchContentsRequestId &&
+        state.currentGroupId === currentGroupId &&
+        state.currentMeetingId === currentMeetingId &&
+        state.currentFolderId === requestedFolderId
+      );
+    };
 
     set({ isLoading: true });
     try {
@@ -117,10 +131,11 @@ export const useFileManagerStore = create<FileManagerState>((set, get) => ({
         }
       }
 
+      if (!isCurrentRequest()) return;
       set({ files, folders, currentFolder, isLoading: false, hasFetched: true });
     } catch (error) {
       logger.error("[file-manager] fetchContents failed", error);
-      set({ isLoading: false });
+      if (isCurrentRequest()) set({ isLoading: false });
     }
   },
 

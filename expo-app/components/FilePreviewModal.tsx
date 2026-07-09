@@ -69,16 +69,27 @@ function TextPreview({ uri, authHeader }: { uri: string; authHeader: string }) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch(uri, { headers: { Authorization: authHeader } })
+    const controller = new AbortController();
+    setText(null);
+    setLoading(true);
+    setError(null);
+
+    fetch(uri, {
+      headers: { Authorization: authHeader },
+      signal: controller.signal,
+    })
       .then((r) => r.text())
       .then((t) => {
         setText(t);
         setLoading(false);
       })
       .catch((e) => {
+        if (e.name === "AbortError") return;
         setError(e.message || "Failed to load");
         setLoading(false);
       });
+
+    return () => controller.abort();
   }, [uri, authHeader]);
 
   if (loading) {

@@ -1,8 +1,8 @@
-import { type NextRequest, NextResponse } from "next/server";
 import { and, eq, isNull } from "drizzle-orm";
-import { requireGroupMember } from "@/lib/auth-helpers";
+import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { folder } from "@/db/schema";
+import { requireGroupMember } from "@/lib/auth-helpers";
 import { getSessionFromRequest } from "../../../auth";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ groupId: string }> }) {
@@ -21,7 +21,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ grou
         eq(folder.groupId, groupId),
         parentId ? eq(folder.parentId, parentId) : isNull(folder.parentId),
         isNull(folder.meetingId),
-      )
+      ),
     );
 
   return NextResponse.json(folders);

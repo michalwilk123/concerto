@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDown, ChevronUp, Search, Users, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { DataTableShell } from "@/components/ui/data-table-shell";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -84,13 +84,17 @@ export function GroupsTable({ openModal, refreshKey }: GroupsTableProps) {
   const [search, setSearch] = useState("");
   const [sortField, setSortField] = useState<SortField>("name");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
+  const fetchGenerationRef = useRef(0);
 
   const fetchGroups = useCallback(async () => {
+    const generation = ++fetchGenerationRef.current;
     setError(null);
     try {
       const gs = await groupsApi.list();
+      if (generation !== fetchGenerationRef.current) return;
       setGroups(gs.map((g) => ({ ...g, memberCount: g.memberCount ?? 0 })));
     } catch (e) {
+      if (generation !== fetchGenerationRef.current) return;
       setError(e instanceof Error ? e.message : t("groups.loadFailed"));
     }
   }, [t]);

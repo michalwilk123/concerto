@@ -37,15 +37,22 @@ export function ChatPanel({ meetingId, authToken }: ChatPanelProps) {
 
   // Load chat history
   useEffect(() => {
+    let ignore = false;
+    setMessages([]);
+
     meetingsApi
       .chatHistory(meetingId)
       .then((history) => {
-        if (mountedRef.current) {
+        if (!ignore) {
           setMessages(history);
           setTimeout(() => listRef.current?.scrollToEnd({ animated: false }), 100);
         }
       })
       .catch(() => {});
+
+    return () => {
+      ignore = true;
+    };
   }, [meetingId]);
 
   // WebSocket connection
@@ -96,11 +103,17 @@ export function ChatPanel({ meetingId, authToken }: ChatPanelProps) {
   }, [meetingId, authToken]);
 
   useEffect(() => {
+    mountedRef.current = true;
     connectWs();
     return () => {
       mountedRef.current = false;
       clearTimeout(reconnectTimer.current);
-      wsRef.current?.close();
+      const ws = wsRef.current;
+      if (ws) {
+        ws.onclose = null;
+        ws.close();
+        wsRef.current = null;
+      }
     };
   }, [connectWs]);
 

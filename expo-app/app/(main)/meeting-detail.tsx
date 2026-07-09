@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -56,28 +56,36 @@ export default function MeetingDetailScreen() {
   const [activeTab, setActiveTab] = useState<Tab>("details");
   const [files, setFiles] = useState<FileWithUrl[]>([]);
   const [filesLoading, setFilesLoading] = useState(false);
-  const filesFetchedRef = useRef(false);
-
-  const loadFiles = useCallback(async () => {
-    if (!meetingId) return;
-    setFilesLoading(true);
-    try {
-      const result = await meetingsApi.meetingFiles(meetingId);
-      setFiles(result);
-    } catch {
-      // silently fail — user can retry
-    }
-    setFilesLoading(false);
-  }, [meetingId]);
 
   // Preload the file list when the meeting opens (not when the Files tab is
   // first tapped) so switching to Files is instant.
   useEffect(() => {
-    if (!filesFetchedRef.current) {
-      filesFetchedRef.current = true;
-      loadFiles();
-    }
-  }, [loadFiles]);
+    if (!meetingId) return;
+
+    let ignore = false;
+    setFiles([]);
+    setFilesLoading(true);
+
+    const loadFiles = async () => {
+      try {
+        const result = await meetingsApi.meetingFiles(meetingId);
+        if (!ignore) {
+          setFiles(result);
+        }
+      } catch {
+        // silently fail — user can retry
+      }
+      if (!ignore) {
+        setFilesLoading(false);
+      }
+    };
+
+    void loadFiles();
+
+    return () => {
+      ignore = true;
+    };
+  }, [meetingId]);
 
   const handleFilePress = useCallback(
     async (file: FileWithUrl) => {

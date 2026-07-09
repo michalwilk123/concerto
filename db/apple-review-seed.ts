@@ -94,7 +94,8 @@ const meeting = pgTable("meeting", {
     .notNull()
     .references(() => group.id, { onDelete: "cascade" }),
   rtkMeetingId: text("rtk_meeting_id"),
-  isPublic: boolean("is_public").notNull().default(false),
+  accessPolicy: text("access_policy").notNull().default("signed_in"),
+  entryPolicy: text("entry_policy").notNull().default("after_host"),
   requiresApproval: boolean("requires_approval").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
@@ -295,7 +296,7 @@ async function ensureMeeting(groupId: string, name: string): Promise<void> {
     name,
     groupId,
     rtkMeetingId: null,
-    isPublic: false,
+    accessPolicy: "signed_in",
     requiresApproval: false,
   });
   console.log(`Created meeting "${name}" (id=${id})`);

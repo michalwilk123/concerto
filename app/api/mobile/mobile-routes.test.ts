@@ -1,7 +1,7 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "bun:test";
 
 function readRoute(relativePath: string): string {
   return readFileSync(join(process.cwd(), "app/api/mobile", relativePath), "utf-8");
@@ -115,13 +115,7 @@ test("all mobile routes use getSessionFromRequest (not Next.js headers())", () =
 
   for (const route of routes) {
     const src = readRoute(route);
-    assert.ok(
-      src.includes("getSessionFromRequest"),
-      `${route} should use getSessionFromRequest`,
-    );
-    assert.ok(
-      !src.includes("from \"next/headers\""),
-      `${route} should not import from next/headers`,
-    );
+    assert.ok(src.includes("getSessionFromRequest"), `${route} should use getSessionFromRequest`);
+    assert.ok(!src.includes('from "next/headers"'), `${route} should not import from next/headers`);
   }
 });

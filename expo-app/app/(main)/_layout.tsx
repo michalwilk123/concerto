@@ -1,19 +1,13 @@
-import { Drawer } from "expo-router/drawer";
 import { DrawerContentScrollView } from "@react-navigation/drawer";
-import {
-  View,
-  Pressable,
-  StyleSheet,
-  ActivityIndicator,
-  Alert,
-} from "react-native";
 import { useRouter } from "expo-router";
+import { Drawer } from "expo-router/drawer";
+import { ActivityIndicator, Alert, Pressable, StyleSheet, View } from "react-native";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Typography } from "@/components/ui/Typography";
+import { colors, radius, spacing } from "@/constants/theme";
 import { useAuthStore } from "@/stores/auth-store";
 import { useGroupsStore } from "@/stores/groups-store";
-import { colors, spacing, radius } from "@/constants/theme";
-import { Typography } from "@/components/ui/Typography";
-import { Button } from "@/components/ui/Button";
-import { Badge } from "@/components/ui/Badge";
 
 const ROLE_LABELS: Record<string, string> = {
   admin: "Admin",
@@ -57,26 +51,18 @@ function CustomDrawerContent() {
             }
           },
         },
-      ]
+      ],
     );
   };
 
   return (
-    <DrawerContentScrollView
-      style={styles.drawer}
-      contentContainerStyle={styles.drawerContent}
-    >
+    <DrawerContentScrollView style={styles.drawer} contentContainerStyle={styles.drawerContent}>
       <View style={styles.header}>
         <Typography variant="titleLg" style={styles.appName}>
           Concerto
         </Typography>
         <View style={styles.userRow}>
-          <Typography
-            variant="body"
-            tone="secondary"
-            numberOfLines={1}
-            style={styles.userName}
-          >
+          <Typography variant="body" tone="secondary" numberOfLines={1} style={styles.userName}>
             {user?.name}
           </Typography>
           {user?.role ? (
@@ -93,10 +79,7 @@ function CustomDrawerContent() {
           Groups
         </Typography>
         {isLoading ? (
-          <ActivityIndicator
-            color={colors.accentPurple}
-            style={{ marginTop: spacing.md }}
-          />
+          <ActivityIndicator color={colors.accentPurple} style={{ marginTop: spacing.md }} />
         ) : (
           groups.map((group) => {
             const active = group.id === selectedGroupId;
@@ -122,37 +105,26 @@ function CustomDrawerContent() {
       </View>
 
       <View style={styles.section}>
-        <Pressable
-          style={styles.navItem}
-          onPress={() => router.navigate("/(main)/meetings")}
-        >
+        <Pressable style={styles.navItem} onPress={() => router.navigate("/(main)/meetings")}>
           <Typography variant="body" weight="medium">
             Meetings
           </Typography>
         </Pressable>
-        <Pressable
-          style={styles.navItem}
-          onPress={() => router.navigate("/(main)/files")}
-        >
+        <Pressable style={styles.navItem} onPress={() => router.navigate("/(main)/files")}>
           <Typography variant="body" weight="medium">
             Files
+          </Typography>
+        </Pressable>
+        <Pressable style={styles.navItem} onPress={() => router.navigate("/(main)/calendar")}>
+          <Typography variant="body" weight="medium">
+            Calendar
           </Typography>
         </Pressable>
       </View>
 
       <View style={styles.footer}>
-        <Button
-          title="Sign Out"
-          onPress={handleLogout}
-          variant="ghost"
-          size="sm"
-        />
-        <Button
-          title="Delete Account"
-          onPress={handleDeleteAccount}
-          variant="danger"
-          size="sm"
-        />
+        <Button title="Sign Out" onPress={handleLogout} variant="ghost" size="sm" />
+        <Button title="Delete Account" onPress={handleDeleteAccount} variant="danger" size="sm" />
       </View>
     </DrawerContentScrollView>
   );
@@ -169,14 +141,9 @@ export default function MainLayout() {
         drawerStyle: { backgroundColor: colors.bgPrimary },
       }}
     >
-      <Drawer.Screen
-        name="meetings"
-        options={{ title: "Meetings" }}
-      />
-      <Drawer.Screen
-        name="files"
-        options={{ title: "Files" }}
-      />
+      <Drawer.Screen name="meetings" options={{ title: "Meetings" }} />
+      <Drawer.Screen name="files" options={{ title: "Files" }} />
+      <Drawer.Screen name="calendar" options={{ title: "Calendar" }} />
       <Drawer.Screen
         name="meeting"
         options={{

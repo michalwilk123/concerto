@@ -4,6 +4,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { group, groupMember } from "@/db/schema";
 import { requireAdmin, requireAuth } from "@/lib/auth-helpers";
+import { applyDefaultFolderTemplate } from "@/lib/services/folder-template";
 
 const memberCount = sql<number>`(select count(*)::int from ${groupMember} where ${groupMember.groupId} = ${group.id})`;
 
@@ -40,6 +41,14 @@ export async function POST(req: NextRequest) {
 
   const groupId = nanoid();
   const [inserted] = await db.insert(group).values({ id: groupId, name: name.trim() }).returning();
+
+  // Best-effort: the group is usable without its starter folders, and the
+  // seed script can backfill them later.
+  try {
+    await applyDefaultFolderTemplate(groupId);
+  } catch (err) {
+    console.error(`Failed to create default folders for group ${groupId}:`, err);
+  }
 
   return NextResponse.json(inserted, { status: 201 });
 }

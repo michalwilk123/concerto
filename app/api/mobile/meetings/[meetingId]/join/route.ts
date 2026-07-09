@@ -3,13 +3,16 @@ import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { meeting } from "@/db/schema";
 import {
+  buildMeetingGateActor,
   createRealtimeKitParticipant,
   determineRole,
-  ensureRealtimeKitMeeting,
+  ensureRealtimeKitMeetingForGate,
   getOrRestoreRoom,
+  requireMeetingAssignedAccess,
 } from "@/lib/api-helpers";
 import { requireAuth, requireGroupMember } from "@/lib/auth-helpers";
 import { rooms } from "@/lib/room-store";
+import type { AccessPolicy, EntryPolicy } from "@/lib/services/meeting-gates";
 import { meetingRoomService } from "@/lib/services/meeting-room";
 import { getSessionFromRequest } from "../../../auth";
 
@@ -34,18 +37,57 @@ export async function POST(
     return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
   }
 
-  // Non-public meetings require group membership
-  if (!meetingRow.isPublic) {
+  // 'link' meetings allow any signed-in user; 'signed_in' and 'assigned' both
+  // require group membership at minimum.
+  if (meetingRow.accessPolicy !== "link") {
     const { error } = await requireGroupMember(meetingRow.groupId, session);
     if (error) return error;
   }
+
+  const role = await determineRole(meetingRow.groupId, session.user.id, session.user.role);
+
+  // 'assigned' additionally requires an explicit meeting_participant row, unless the
+  // user is a teacher/admin.
+  const assignedError = await requireMeetingAssignedAccess({
+    meetingId,
+    groupId: meetingRow.groupId,
+    accessPolicy: meetingRow.accessPolicy,
+    userId: session.user.id,
+    userRole: session.user.role,
+  });
+  if (assignedError) return assignedError;
 
   const roomOrError = await getOrRestoreRoom(meetingId);
   if (roomOrError instanceof NextResponse) return roomOrError;
 
   let currentRoom = rooms.get(meetingId) ?? roomOrError;
+
+  const actor = await buildMeetingGateActor({
+    groupId: meetingRow.groupId,
+    meetingId,
+    userId: session.user.id,
+    role,
+  });
+  const policy = {
+    accessPolicy: meetingRow.accessPolicy as AccessPolicy,
+    entryPolicy: meetingRow.entryPolicy as EntryPolicy,
+    requiresApproval: meetingRow.requiresApproval,
+    scheduledStart: meetingRow.scheduledStart,
+  };
+  const now = new Date();
+
+  // Only spin up the RTK meeting if this join attempt will actually be
+  // admitted (or enqueued into the approval waiting room) — a joiner who
+  // gets waiting_for_start/waiting_for_host/access_denied must not create one.
   try {
-    currentRoom = await ensureRealtimeKitMeeting(meetingId, "room/join");
+    currentRoom = await ensureRealtimeKitMeetingForGate({
+      meetingId,
+      room: currentRoom,
+      policy,
+      actor,
+      now,
+      logPrefix: "room/join",
+    });
   } catch (err) {
     console.error("[mobile/join] Failed to create RTK meeting:", err);
     return NextResponse.json(
@@ -54,15 +96,14 @@ export async function POST(
     );
   }
 
-  const role = await determineRole(currentRoom.groupId, session.user.id, session.user.role);
-
   try {
     const joinResult = await meetingRoomService.joinMeeting({
       room: currentRoom,
       participantName,
-      role,
-      requiresApproval: meetingRow.requiresApproval,
+      meeting: policy,
+      actor,
       userId: session.user.id,
+      now,
       createParticipant: async () => {
         const { token } = await createRealtimeKitParticipant({
           room: currentRoom,
@@ -76,6 +117,20 @@ export async function POST(
 
     if (joinResult.status === "waiting_for_host" || joinResult.status === "waiting_for_approval") {
       return NextResponse.json({ status: joinResult.status });
+    }
+
+    if (joinResult.status === "waiting_for_start") {
+      return NextResponse.json({
+        status: joinResult.status,
+        scheduledStart: joinResult.scheduledStart.toISOString(),
+      });
+    }
+
+    if (joinResult.status === "access_denied") {
+      return NextResponse.json(
+        { error: "You do not have access to this meeting." },
+        { status: 403 },
+      );
     }
 
     return NextResponse.json({

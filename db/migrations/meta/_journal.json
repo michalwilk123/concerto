@@ -64,6 +64,20 @@
       "when": 1780992198594,
       "tag": "0008_concerned_jackpot",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1783578113963,
+      "tag": "0009_stormy_blue_blade",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1783610562819,
+      "tag": "0010_fresh_medusa",
+      "breakpoints": true
     }
   ]
 }

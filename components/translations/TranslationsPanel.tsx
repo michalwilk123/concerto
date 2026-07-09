@@ -61,7 +61,6 @@ export function TranslationsPanel() {
       setIsSaving(true);
       try {
         await translationsApi.saveAll(updated);
-        await fetch("/api/translations/revalidate", { method: "POST" });
         router.refresh();
         toast.success(t("translations.saveSuccess"));
       } catch (err) {

@@ -1,5 +1,5 @@
-import assert from "node:assert/strict";
 import { test } from "bun:test";
+import assert from "node:assert/strict";
 import {
   addParticipant,
   createMeeting,
@@ -9,7 +9,8 @@ import {
   removeParticipant,
 } from "@/lib/realtimekit";
 import type { Room } from "@/lib/room-store";
-import { MeetingRoomService } from "./meeting-room-service";
+import type { MeetingGateActor } from "./meeting-gates";
+import { type JoinMeetingPolicy, MeetingRoomService } from "./meeting-room-service";
 
 function createRoom(overrides: Partial<Room> = {}): Room {
   return {
@@ -23,6 +24,30 @@ function createRoom(overrides: Partial<Room> = {}): Room {
     ...overrides,
   };
 }
+
+function defaultPolicy(overrides: Partial<JoinMeetingPolicy> = {}): JoinMeetingPolicy {
+  return {
+    accessPolicy: "signed_in",
+    entryPolicy: "after_host",
+    requiresApproval: false,
+    scheduledStart: null,
+    ...overrides,
+  };
+}
+
+const teacherActor: MeetingGateActor = {
+  kind: "user",
+  isGroupMember: true,
+  isAssigned: true,
+  isTeacher: true,
+};
+
+const memberActor: MeetingGateActor = {
+  kind: "user",
+  isGroupMember: true,
+  isAssigned: false,
+  isTeacher: false,
+};
 
 function assertRtkJoinConfig(): void {
   assert.equal(
@@ -111,8 +136,8 @@ test("service logic: joins a teacher immediately", async () => {
   const result = await service.joinMeeting({
     room,
     participantName: "Teacher A",
-    role: "teacher",
-    requiresApproval: false,
+    meeting: defaultPolicy(),
+    actor: teacherActor,
     createParticipant: async () => {
       room.participants.set("Teacher A", {
         rtkId: "rtk-teacher-a",
@@ -132,20 +157,117 @@ test("service logic: joins a teacher immediately", async () => {
   assert.equal(room.connectedTeachers.has("Teacher A"), true);
 });
 
-test("service logic: does not allow non-teachers to join when no teacher is present", async () => {
+test("service logic: does not allow non-teachers to join when no teacher is present (entryPolicy 'after_host')", async () => {
   const room = createRoom();
   const service = new MeetingRoomService();
 
   const result = await service.joinMeeting({
     room,
     participantName: "Guest A",
-    role: "student",
-    requiresApproval: false,
+    meeting: defaultPolicy(),
+    actor: memberActor,
     createParticipant: async () => ({ token: "guest-token" }),
   });
 
   assert.deepEqual(result, { status: "waiting_for_host" });
   assert.equal(room.participants.size, 0);
+});
+
+test("service logic: requiresApproval places a non-teacher in the waiting room", async () => {
+  const room = createRoom({ connectedTeachers: new Set(["Teacher A"]) });
+  const service = new MeetingRoomService();
+
+  const result = await service.joinMeeting({
+    room,
+    participantName: "Student A",
+    meeting: defaultPolicy({ requiresApproval: true }),
+    actor: memberActor,
+    userId: "user-1",
+    createParticipant: async () => ({ token: "student-token" }),
+  });
+
+  assert.deepEqual(result, { status: "waiting_for_approval" });
+  assert.equal(room.waitingRoom.has("Student A"), true);
+  assert.equal(room.waitingRoom.get("Student A")?.userId, "user-1");
+});
+
+test("service logic: access_denied when a non-member tries to join a 'signed_in' meeting", async () => {
+  const room = createRoom({ connectedTeachers: new Set(["Teacher A"]) });
+  const service = new MeetingRoomService();
+
+  const result = await service.joinMeeting({
+    room,
+    participantName: "Outsider",
+    meeting: defaultPolicy(),
+    actor: { kind: "user", isGroupMember: false, isAssigned: false, isTeacher: false },
+    createParticipant: async () => ({ token: "outsider-token" }),
+  });
+
+  assert.deepEqual(result, { status: "access_denied" });
+});
+
+test("service logic: entryPolicy 'anytime' allows a non-teacher to join with no host present", async () => {
+  const room = createRoom();
+  const service = new MeetingRoomService();
+
+  const result = await service.joinMeeting({
+    room,
+    participantName: "Student A",
+    meeting: defaultPolicy({ entryPolicy: "anytime" }),
+    actor: memberActor,
+    createParticipant: async () => ({ token: "student-token" }),
+  });
+
+  assert.equal(result.status, "joined");
+  if (result.status === "joined") {
+    assert.equal(result.token, "student-token");
+  }
+});
+
+test("service logic: entryPolicy 'at_start' blocks before scheduledStart and allows after", async () => {
+  const room = createRoom();
+  const service = new MeetingRoomService();
+  const scheduledStart = new Date("2026-06-01T12:00:00Z");
+
+  const before = await service.joinMeeting({
+    room,
+    participantName: "Student A",
+    meeting: defaultPolicy({ entryPolicy: "at_start", scheduledStart }),
+    actor: memberActor,
+    now: new Date("2026-06-01T11:00:00Z"),
+    createParticipant: async () => ({ token: "student-token" }),
+  });
+  assert.deepEqual(before, { status: "waiting_for_start", scheduledStart });
+
+  const after = await service.joinMeeting({
+    room,
+    participantName: "Student A",
+    meeting: defaultPolicy({ entryPolicy: "at_start", scheduledStart }),
+    actor: memberActor,
+    now: new Date("2026-06-01T12:30:00Z"),
+    createParticipant: async () => ({ token: "student-token" }),
+  });
+  assert.equal(after.status, "joined");
+});
+
+test("service logic: entryPolicy 'at_start' still lets a teacher join early", async () => {
+  const room = createRoom();
+  const service = new MeetingRoomService();
+  const scheduledStart = new Date("2026-06-01T12:00:00Z");
+
+  const result = await service.joinMeeting({
+    room,
+    participantName: "Teacher A",
+    meeting: defaultPolicy({ entryPolicy: "at_start", scheduledStart }),
+    actor: teacherActor,
+    now: new Date("2026-06-01T11:00:00Z"),
+    createParticipant: async () => {
+      room.connectedTeachers.add("Teacher A");
+      return { token: "teacher-token" };
+    },
+  });
+
+  assert.equal(result.status, "joined");
 });
 
 // Regression: kick route previously swallowed kickParticipants errors (try/catch without rethrow),

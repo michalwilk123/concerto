@@ -1,19 +1,13 @@
-import {
-  FlatList,
-  StyleSheet,
-  View,
-  ActivityIndicator,
-  RefreshControl,
-} from "react-native";
 import { useRouter } from "expo-router";
+import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, View } from "react-native";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { Typography } from "@/components/ui/Typography";
+import { colors, spacing } from "@/constants/theme";
+import type { Meeting } from "@/lib/types";
 import { useGroupsStore } from "@/stores/groups-store";
 import { useMeetingsStore } from "@/stores/meetings-store";
-import { colors, spacing } from "@/constants/theme";
-import { Typography } from "@/components/ui/Typography";
-import { Button } from "@/components/ui/Button";
-import { Badge } from "@/components/ui/Badge";
-import { Card } from "@/components/ui/Card";
-import type { Meeting } from "@/lib/types";
 
 export default function MeetingsScreen() {
   const router = useRouter();
@@ -31,28 +25,19 @@ export default function MeetingsScreen() {
     <Card padding="lg" style={styles.card}>
       <View style={styles.cardBody}>
         <View style={styles.cardHeader}>
-          <Typography
-            variant="titleMd"
-            numberOfLines={1}
-            style={styles.meetingName}
-          >
+          <Typography variant="titleMd" numberOfLines={1} style={styles.meetingName}>
             {item.name}
           </Typography>
           <Badge
-            label={item.isPublic ? "Public" : "Private"}
-            tone={item.isPublic ? "green" : "purple"}
+            label={item.accessPolicy === "link" ? "Public" : "Private"}
+            tone={item.accessPolicy === "link" ? "green" : "purple"}
           />
         </View>
         <Typography variant="caption" tone="tertiary">
           {new Date(item.createdAt).toLocaleDateString()}
         </Typography>
       </View>
-      <Button
-        title="Join"
-        onPress={() => handleJoin(item)}
-        variant="secondary"
-        size="sm"
-      />
+      <Button title="Join" onPress={() => handleJoin(item)} variant="secondary" size="sm" />
     </Card>
   );
 
@@ -82,9 +67,7 @@ export default function MeetingsScreen() {
         data={meetings}
         keyExtractor={(item) => item.id}
         renderItem={renderItem}
-        contentContainerStyle={
-          meetings.length === 0 ? styles.emptyList : styles.list
-        }
+        contentContainerStyle={meetings.length === 0 ? styles.emptyList : styles.list}
         refreshControl={
           <RefreshControl
             refreshing={isLoading}
@@ -98,11 +81,7 @@ export default function MeetingsScreen() {
         }
         ListEmptyComponent={
           isLoading ? (
-            <ActivityIndicator
-              color={colors.accentPurple}
-              size="large"
-              style={{ marginTop: 60 }}
-            />
+            <ActivityIndicator color={colors.accentPurple} size="large" style={{ marginTop: 60 }} />
           ) : (
             <View style={styles.empty}>
               <Typography variant="titleMd" tone="secondary">

@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
@@ -25,7 +25,13 @@ export async function POST(req: NextRequest) {
   const existing = await db
     .select({ id: folder.id })
     .from(folder)
-    .where(and(eq(folder.groupId, groupId), eq(folder.name, trimmedName), parentCondition))
+    .where(
+      and(
+        eq(folder.groupId, groupId),
+        sql`lower(${folder.name}) = lower(${trimmedName})`,
+        parentCondition,
+      ),
+    )
     .limit(1);
 
   if (existing.length > 0) {

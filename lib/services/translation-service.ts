@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
-import { unstable_cache, revalidateTag } from "next/cache";
 import { nanoid } from "nanoid";
+import { revalidateTag, unstable_cache } from "next/cache";
 import { db } from "@/db";
 import { language as languageTable, translation as translationTable } from "@/db/schema";
 import { defaultLocale } from "@/i18n/config";
@@ -39,10 +39,7 @@ const FALLBACK_LANGUAGE: AppLanguage = {
  */
 export const getActiveLanguages = unstable_cache(
   async (): Promise<AppLanguage[]> => {
-    const rows = await db
-      .select()
-      .from(languageTable)
-      .where(eq(languageTable.enabled, true));
+    const rows = await db.select().from(languageTable).where(eq(languageTable.enabled, true));
 
     if (rows.length === 0) return [FALLBACK_LANGUAGE];
 
@@ -57,7 +54,13 @@ export const getActiveLanguages = unstable_cache(
       .sort((a, b) => (a.isDefault ? -1 : b.isDefault ? 1 : a.code.localeCompare(b.code)));
   },
   ["active-languages"],
-  { tags: [TRANSLATIONS_TAG] },
+  // `revalidate` is a time-based backstop alongside the tag: without it, a
+  // key added directly to code (defaultTranslations) rather than through the
+  // admin "save" flow (the only place that calls revalidateTag) could be
+  // served stale indefinitely by an already-running process — see getMessages
+  // below for the concrete symptom this caused (raw translation keys shown
+  // in the UI after new calendar.* keys were added to lib/translations.ts).
+  { tags: [TRANSLATIONS_TAG], revalidate: 60 },
 );
 
 /**
@@ -77,7 +80,8 @@ export const getMessages = unstable_cache(
     return { ...defaultTranslations, ...overrides };
   },
   ["translation-messages"],
-  { tags: [TRANSLATIONS_TAG] },
+  // See the comment on getActiveLanguages above — same time-based backstop.
+  { tags: [TRANSLATIONS_TAG], revalidate: 60 },
 );
 
 /** Full language list with overrides, for the admin panel. Not cached (admin-only, always fresh). */

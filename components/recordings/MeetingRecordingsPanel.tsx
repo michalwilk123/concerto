@@ -57,13 +57,24 @@ export function MeetingRecordingsPanel({
   const [playingUrl, setPlayingUrl] = useState<string | null>(null);
 
   useEffect(() => {
+    let ignore = false;
     setIsLoading(true);
     setPlayingUrl(null);
     recordingsApi
       .list(groupId, meetingId)
-      .then(setRecordings)
-      .catch(() => setRecordings([]))
-      .finally(() => setIsLoading(false));
+      .then((nextRecordings) => {
+        if (!ignore) setRecordings(nextRecordings);
+      })
+      .catch(() => {
+        if (!ignore) setRecordings([]);
+      })
+      .finally(() => {
+        if (!ignore) setIsLoading(false);
+      });
+
+    return () => {
+      ignore = true;
+    };
   }, [groupId, meetingId]);
 
   // Stop playback when the panel is hidden (kept mounted for background fetch).

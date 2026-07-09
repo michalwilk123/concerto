@@ -1,12 +1,28 @@
 import type { Room } from "@/lib/room-store";
 import type { Role } from "@/types/room";
+import {
+  type AccessPolicy,
+  type EntryPolicy,
+  evaluateMeetingGates,
+  type MeetingGateActor,
+} from "./meeting-gates";
 
 type Logger = Pick<Console, "log" | "error">;
+
+/** The subset of a meeting's row needed to evaluate its join gates. */
+export interface JoinMeetingPolicy {
+  accessPolicy: AccessPolicy;
+  entryPolicy: EntryPolicy;
+  requiresApproval: boolean;
+  scheduledStart: Date | null;
+}
 
 export type JoinMeetingResult =
   | { status: "joined"; token: string }
   | { status: "waiting_for_host" }
-  | { status: "waiting_for_approval" };
+  | { status: "waiting_for_approval" }
+  | { status: "waiting_for_start"; scheduledStart: Date }
+  | { status: "access_denied" };
 
 export type ApproveParticipantResult =
   | { status: "approved"; token: string; role: Role }
@@ -34,26 +50,41 @@ export class MeetingRoomService {
   async joinMeeting(params: {
     room: Room;
     participantName: string;
-    role: Role;
-    requiresApproval: boolean;
+    meeting: JoinMeetingPolicy;
+    actor: MeetingGateActor;
     userId?: string;
+    /** Injectable clock for tests; defaults to the real current time. */
+    now?: Date;
     createParticipant: () => Promise<{ token: string }>;
   }): Promise<JoinMeetingResult> {
-    const { room, participantName, role, requiresApproval, userId, createParticipant } = params;
+    const { room, participantName, meeting, actor, userId, now, createParticipant } = params;
 
-    if (role !== "teacher" && room.connectedTeachers.size === 0) {
-      return { status: "waiting_for_host" };
-    }
+    const gate = evaluateMeetingGates({
+      meeting,
+      actor,
+      hostPresent: room.connectedTeachers.size > 0,
+      now: now ?? new Date(),
+    });
 
-    if (role !== "teacher" && requiresApproval) {
-      if (!room.waitingRoom.has(participantName)) {
-        room.waitingRoom.set(participantName, {
-          participantName,
-          joinedAt: Date.now(),
-          userId,
-        });
+    if (!gate.allowed) {
+      if (gate.reason === "waiting_for_approval") {
+        if (!room.waitingRoom.has(participantName)) {
+          room.waitingRoom.set(participantName, {
+            participantName,
+            joinedAt: Date.now(),
+            userId,
+          });
+        }
+        return { status: "waiting_for_approval" };
       }
-      return { status: "waiting_for_approval" };
+      if (gate.reason === "waiting_for_start") {
+        // The pure gate only returns this reason when scheduledStart is set.
+        return { status: "waiting_for_start", scheduledStart: meeting.scheduledStart as Date };
+      }
+      if (gate.reason === "waiting_for_host") {
+        return { status: "waiting_for_host" };
+      }
+      return { status: "access_denied" };
     }
 
     const { token } = await createParticipant();
@@ -122,10 +153,7 @@ export class MeetingRoomService {
     deleteMeetingRoom(meetingId);
   }
 
-  handleParticipantJoined(params: {
-    room: Room;
-    participantName: string;
-  }): void {
+  handleParticipantJoined(params: { room: Room; participantName: string }): void {
     const { room, participantName } = params;
     const participant = room.participants.get(participantName);
     if (participant?.role !== "teacher") return;
@@ -149,7 +177,8 @@ export class MeetingRoomService {
     const participant = room.participants.get(participantName);
     room.participants.delete(participantName);
 
-    const teacherLeft = participant?.role === "teacher" || room.connectedTeachers.has(participantName);
+    const teacherLeft =
+      participant?.role === "teacher" || room.connectedTeachers.has(participantName);
     if (!teacherLeft) return;
 
     room.connectedTeachers.delete(participantName);

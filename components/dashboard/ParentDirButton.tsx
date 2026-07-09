@@ -22,7 +22,7 @@ export function ParentDirButton({ ancestors, compact = false, onNavigate }: Pare
   const { t } = useTranslation();
 
   const isAtRoot = ancestors.length === 0;
-  const currentName = ancestors.at(-1)?.name ?? t("breadcrumbs.myFiles");
+  const currentName = ancestors.at(-1)?.name ?? t("breadcrumbs.repertoires");
   // Parent of the current folder: second-to-last ancestor, or root (null).
   const parentId = ancestors.length >= 2 ? ancestors[ancestors.length - 2].id : null;
 

@@ -2,7 +2,7 @@ import { defaultLocale } from "@/i18n/config";
 import type { ChatMessage, CreateChatMessageParams, ToggleReactionParams } from "@/types/chat";
 import type { FileWithUrl, FolderDoc } from "@/types/files";
 import type { Group, GroupMember } from "@/types/group";
-import type { Meeting } from "@/types/meeting";
+import type { AccessPolicy, EntryPolicy, Meeting } from "@/types/meeting";
 import type { Recording } from "@/types/recording";
 import type { Role } from "@/types/room";
 
@@ -10,8 +10,26 @@ import type { Role } from "@/types/room";
 export interface CreateRoomParams {
   displayName: string;
   groupId: string;
-  isPublic?: boolean;
+  accessPolicy?: AccessPolicy;
+  entryPolicy?: EntryPolicy;
   requiresApproval?: boolean;
+  scheduledStart?: string;
+  scheduledEnd?: string;
+  scheduleTimezone?: string;
+  participantUserIds?: string[];
+}
+
+// Fields a teacher may PATCH on an existing meeting. undefined = leave unchanged;
+// null (on the schedule fields) = clear. Mirrors app/api/meetings/[id]/route.ts's PATCH body.
+export interface MeetingPatchData {
+  name?: string;
+  accessPolicy?: AccessPolicy;
+  entryPolicy?: EntryPolicy;
+  requiresApproval?: boolean;
+  scheduledStart?: string | null;
+  scheduledEnd?: string | null;
+  scheduleTimezone?: string | null;
+  participantUserIds?: string[];
 }
 
 export interface CreateRoomResponse {
@@ -28,6 +46,7 @@ export type JoinStatus =
   | "joined"
   | "waiting_for_host"
   | "waiting_for_approval"
+  | "waiting_for_start"
   | "approved"
   | "rejected"
   | "host_present";
@@ -37,6 +56,7 @@ export interface JoinRoomResponse {
   token?: string;
   role?: Role;
   groupId?: string;
+  scheduledStart?: string;
 }
 
 export interface WaitingParticipant {
@@ -888,10 +908,7 @@ export const meetingsApi = {
     return response.json();
   },
 
-  async patch(
-    id: string,
-    data: { name?: string; isPublic?: boolean; requiresApproval?: boolean },
-  ): Promise<Meeting> {
+  async patch(id: string, data: MeetingPatchData): Promise<Meeting> {
     const response = await fetch(`/api/meetings/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },

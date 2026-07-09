@@ -5,6 +5,7 @@ import { useGroupsStore } from "@/stores/groups-store";
 import { useMeetingsStore } from "@/stores/meetings-store";
 
 const TOKEN_KEY = "auth_token";
+let initializePromise: Promise<void> | null = null;
 
 function describeNetworkError(error: unknown, url: string) {
   const message = error instanceof Error ? error.message : String(error);
@@ -58,41 +59,47 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   clearError: () => set({ error: null }),
 
-  initialize: async () => {
-    try {
-      const token = await SecureStore.getItemAsync(TOKEN_KEY);
-      if (!token) {
+  initialize: () => {
+    if (initializePromise) return initializePromise;
+
+    initializePromise = (async () => {
+      try {
+        const token = await SecureStore.getItemAsync(TOKEN_KEY);
+        if (!token) {
+          set({ isInitialized: true });
+          return;
+        }
+        set({ token });
+
+        const url = `${BASE_URL}/api/auth/get-session`;
+        const res = await fetch(url, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+
+        if (!res.ok) {
+          await SecureStore.deleteItemAsync(TOKEN_KEY);
+          set({ token: null, isInitialized: true });
+          return;
+        }
+
+        const data = await res.json();
+        if (data?.user) {
+          set({ user: data.user, isInitialized: true });
+          void syncAppData(data.user);
+        } else {
+          await SecureStore.deleteItemAsync(TOKEN_KEY);
+          set({ token: null, isInitialized: true });
+          void syncAppData(null);
+        }
+      } catch {
+        console.error("[expo auth] initialize failed", {
+          baseUrl: BASE_URL,
+        });
         set({ isInitialized: true });
-        return;
       }
-      set({ token });
+    })();
 
-      const url = `${BASE_URL}/api/auth/get-session`;
-      const res = await fetch(url, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      if (!res.ok) {
-        await SecureStore.deleteItemAsync(TOKEN_KEY);
-        set({ token: null, isInitialized: true });
-        return;
-      }
-
-      const data = await res.json();
-      if (data?.user) {
-        set({ user: data.user, isInitialized: true });
-        void syncAppData(data.user);
-      } else {
-        await SecureStore.deleteItemAsync(TOKEN_KEY);
-        set({ token: null, isInitialized: true });
-        void syncAppData(null);
-      }
-    } catch {
-      console.error("[expo auth] initialize failed", {
-        baseUrl: BASE_URL,
-      });
-      set({ isInitialized: true });
-    }
+    return initializePromise;
   },
 
   login: async (email: string, password: string) => {

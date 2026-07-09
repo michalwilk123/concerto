@@ -1,7 +1,10 @@
+import { eq } from "drizzle-orm";
 import { type NextRequest, NextResponse } from "next/server";
+import { db } from "@/db";
+import { meeting } from "@/db/schema";
 import { getOrRestoreRoom } from "@/lib/api-helpers";
-import { rooms } from "@/lib/room-store";
 import { requireAuth } from "@/lib/auth-helpers";
+import { rooms } from "@/lib/room-store";
 import { getSessionFromRequest } from "../../../auth";
 
 export async function POST(
@@ -13,10 +16,7 @@ export async function POST(
   const { participantName } = body;
 
   if (!participantName) {
-    return NextResponse.json(
-      { error: "participantName is required" },
-      { status: 400 },
-    );
+    return NextResponse.json({ error: "participantName is required" }, { status: 400 });
   }
 
   const rawSession = await getSessionFromRequest(request);
@@ -48,6 +48,25 @@ export async function POST(
   // Still in waiting room
   if (currentRoom.waitingRoom.has(participantName)) {
     return NextResponse.json({ status: "waiting_for_approval" });
+  }
+
+  // Scheduled-start gate: a cheap read of the meeting row's entryPolicy/
+  // scheduledStart. Lets clients poll this lightweight endpoint instead of
+  // re-hitting the full join flow every tick while waiting for the start time.
+  const [meetingRow] = await db
+    .select({ entryPolicy: meeting.entryPolicy, scheduledStart: meeting.scheduledStart })
+    .from(meeting)
+    .where(eq(meeting.id, meetingId))
+    .limit(1);
+  if (
+    meetingRow?.entryPolicy === "at_start" &&
+    meetingRow.scheduledStart &&
+    Date.now() < meetingRow.scheduledStart.getTime()
+  ) {
+    return NextResponse.json({
+      status: "waiting_for_start",
+      scheduledStart: meetingRow.scheduledStart.toISOString(),
+    });
   }
 
   // Not in waiting room — check if host is present

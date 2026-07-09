@@ -1,26 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  PermissionsAndroid,
-  Platform,
-  StyleSheet,
-  View,
-} from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, PermissionsAndroid, Platform, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
-import { useAuthStore } from "@/stores/auth-store";
-import { BASE_URL, meetingsApi } from "@/lib/api";
-import { colors, spacing } from "@/constants/theme";
-import { Typography } from "@/components/ui/Typography";
 import { Button } from "@/components/ui/Button";
+import { Typography } from "@/components/ui/Typography";
+import { colors, spacing } from "@/constants/theme";
+import { BASE_URL, meetingsApi } from "@/lib/api";
 import type { MobileMeetingJoinResponse, StatusPollResponse } from "@/lib/types";
+import { useAuthStore } from "@/stores/auth-store";
 
 type MeetingPhase =
   | "joining"
   | "requesting_permissions"
   | "waiting_for_host"
   | "waiting_for_approval"
+  | "waiting_for_start"
   | "ready"
   | "error";
 
@@ -48,8 +43,10 @@ async function requestNativeMediaPermissions(): Promise<string | null> {
   const cameraGranted = cameraStatus === PermissionsAndroid.RESULTS.GRANTED;
   const micGranted = micStatus === PermissionsAndroid.RESULTS.GRANTED;
 
-  if (cameraStatus === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN ||
-      micStatus === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) {
+  if (
+    cameraStatus === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN ||
+    micStatus === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN
+  ) {
     return "Camera and microphone are blocked. Enable them in the system settings for Expo Go.";
   }
 
@@ -74,6 +71,7 @@ export default function MeetingWebViewScreen() {
   const [roomToken, setRoomToken] = useState<string | null>(null);
   const [role, setRole] = useState<"teacher" | "student" | null>(null);
   const [groupId, setGroupId] = useState<string | null>(null);
+  const [scheduledStart, setScheduledStart] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [debugDetails, setDebugDetails] = useState<string | null>(null);
 
@@ -100,6 +98,14 @@ export default function MeetingWebViewScreen() {
 
       if (result.status === "waiting_for_host" || result.status === "waiting_for_approval") {
         setPhase(result.status);
+        setError(null);
+        setDebugDetails(null);
+        return;
+      }
+
+      if (result.status === "waiting_for_start") {
+        setPhase("waiting_for_start");
+        setScheduledStart(result.scheduledStart ?? null);
         setError(null);
         setDebugDetails(null);
         return;
@@ -215,10 +221,15 @@ export default function MeetingWebViewScreen() {
     }
   }, []);
 
+  // Poll the lightweight /status endpoint while waiting. It now also reports
+  // waiting_for_start (schedule-driven, via the meeting row's entryPolicy/
+  // scheduledStart), so a single poller covers all three waiting phases
+  // instead of the "waiting for start" case re-hitting the full join flow.
   useEffect(() => {
     if (
       phase !== "waiting_for_host" &&
-      phase !== "waiting_for_approval"
+      phase !== "waiting_for_approval" &&
+      phase !== "waiting_for_start"
     ) {
       return;
     }
@@ -231,6 +242,17 @@ export default function MeetingWebViewScreen() {
       void meetingsApi
         .pollStatus(meetingId, participantName)
         .then((result) => {
+          if (phase === "waiting_for_start") {
+            if (result.status === "waiting_for_start") {
+              // Still before the scheduled start — keep the countdown current.
+              applyJoinResult(result);
+            } else {
+              // Scheduled start has passed — re-run the full join flow so the
+              // remaining gates (approval/host presence) are evaluated for real.
+              void joinMeeting();
+            }
+            return;
+          }
           if (result.status === "host_present") {
             void joinMeeting();
             return;
@@ -300,20 +322,26 @@ export default function MeetingWebViewScreen() {
               ? "Waiting for the host"
               : phase === "waiting_for_approval"
                 ? "Waiting for approval"
-                : phase === "requesting_permissions"
-                  ? "Checking media permissions"
-                : phase === "error"
-                  ? "Could not open the meeting"
-                  : "Joining meeting"}
+                : phase === "waiting_for_start"
+                  ? "Meeting hasn't started yet"
+                  : phase === "requesting_permissions"
+                    ? "Checking media permissions"
+                    : phase === "error"
+                      ? "Could not open the meeting"
+                      : "Joining meeting"}
           </Typography>
           <Typography variant="body" tone="secondary" style={styles.stateMessage}>
             {phase === "waiting_for_host"
               ? "The meeting room will open as soon as a teacher joins."
               : phase === "waiting_for_approval"
                 ? "Your request is pending approval."
-                : phase === "requesting_permissions"
-                  ? "Requesting camera and microphone access."
-                  : error ?? "Preparing the meeting room and media access."}
+                : phase === "waiting_for_start"
+                  ? scheduledStart
+                    ? `This meeting is scheduled to start at ${new Date(scheduledStart).toLocaleString()}.`
+                    : "This meeting hasn't started yet."
+                  : phase === "requesting_permissions"
+                    ? "Requesting camera and microphone access."
+                    : (error ?? "Preparing the meeting room and media access.")}
           </Typography>
           {debugDetails ? (
             <Typography variant="caption" tone="tertiary" style={styles.debugDetails}>
@@ -331,11 +359,7 @@ export default function MeetingWebViewScreen() {
           ) : null}
           {phase === "error" ? (
             <View style={styles.retryButton}>
-              <Button
-                title="Retry"
-                onPress={() => void joinMeeting()}
-                variant="primary"
-              />
+              <Button title="Retry" onPress={() => void joinMeeting()} variant="primary" />
             </View>
           ) : null}
         </View>
