@@ -183,6 +183,9 @@ export function isRecorderEnvironmentSupported(): boolean {
   return pickRecorderMimeType() !== null;
 }
 
+/** Calls the browser global as a global function, preserving Firefox's required Window receiver. */
+const browserFetch: typeof fetch = (input, init) => fetch(input, init);
+
 interface SilenceTrackerCounts {
   participants: Map<string, number>;
   mix: number;
@@ -300,7 +303,8 @@ export class RecordingEngine {
   private suppressUploadErrorEvents = false;
 
   constructor(private readonly options: RecordingEngineOptions) {
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    const fetchImpl = options.fetchImpl ?? browserFetch;
+    this.fetchImpl = (input, init) => fetchImpl(input, init);
     this.now = options.now ?? Date.now;
     this.createMixerImpl = options.createMixer ?? ((meeting) => new AudioMixer(meeting));
     this.createRecorderImpl =
@@ -762,7 +766,7 @@ export class RecordingEngine {
 export async function stopActiveRecording(
   meetingId: string,
   audioId: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = browserFetch,
 ): Promise<void> {
   const response = await fetchImpl("/api/room/recording/stop", {
     method: "POST",

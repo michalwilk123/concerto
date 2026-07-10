@@ -138,6 +138,36 @@ function makeFetch(script: {
  * the real network is never touched. */
 const noopCreateUpload = () => ({ start: () => {} });
 
+test("RecordingEngine invokes fetch without binding the engine as its receiver", async () => {
+  let observedReceiver: unknown = "not-called";
+  const fetchImpl = async function (
+    this: unknown,
+    url: string | URL | Request,
+  ): Promise<Response> {
+    observedReceiver = this;
+    assert.equal(String(url), "/api/room/recording/start");
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ audioId: "a1", recorderSessionId: "s1", uploadEndpoint: "/up" }),
+    } as Response;
+  } as typeof fetch;
+
+  const engine = new RecordingEngine({
+    meeting: fakeMeeting(),
+    meetingId: "m1",
+    onEvent: () => {},
+    fetchImpl,
+    createTusUpload: noopCreateUpload,
+    createMixer: () => new FakeMixer(),
+    createRecorder: () => new FakeRecorder(),
+  });
+
+  await engine.start();
+  assert.equal(observedReceiver, undefined);
+  engine.dispose();
+});
+
 async function waitUntil(fn: () => boolean, timeoutMs = 2000): Promise<void> {
   const startedAt = Date.now();
   while (!fn()) {
