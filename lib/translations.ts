@@ -7,6 +7,7 @@ export const defaultTranslations: Record<string, string> = {
   "common.auth.register": "Register",
   "common.auth.signIn": "Sign In",
   "common.edit": "Edit",
+  "common.navigation.audio": "Audio",
   "common.navigation.dashboard": "Dashboard",
   "common.navigation.manage": "Manage",
   "common.navigation.meetings": "Meetings",
@@ -57,6 +58,7 @@ export const defaultTranslations: Record<string, string> = {
   "sidebar.files": "Files",
   "sidebar.chat": "Chat",
   "sidebar.waitingRoom": "Waiting Room",
+  "sidebar.audio": "Audio",
   "sidebar.close": "Close sidebar",
 
   // Breadcrumbs
@@ -271,6 +273,56 @@ export const defaultTranslations: Record<string, string> = {
   "recordings.englishCaptions": "English captions",
   "recordings.closePlayer": "Close player",
 
+  // Audio (dashboard Audio tab — group-wide meeting audio recordings, distinct
+  // from the video Recordings meeting sub-tab above)
+  "audio.loadingMessage": "Loading audio recordings...",
+  "audio.loadFailed": "Failed to load audio recordings",
+  "audio.retry": "Retry",
+  "audio.emptyTitle": "No audio recordings yet",
+  "audio.emptySubtitle": "Audio recorded during meetings will appear here.",
+  "audio.playTitle": "Play recording",
+  "audio.playFailed": "Failed to play recording",
+  "audio.closePlayer": "Close player",
+  "audio.englishCaptions": "English captions",
+  "audio.download": "Download",
+  "audio.downloadTitle": "Download recording",
+  "audio.downloadFailed": "Failed to download recording",
+  "audio.delete": "Delete",
+  "audio.deleteTitle": "Delete recording",
+  "audio.deleteSuccess": "Recording deleted",
+  "audio.delete.confirmTitle": "Delete recording",
+  "audio.delete.confirmMessage":
+    'Are you sure you want to delete "{name}"? This action cannot be undone.',
+  "audio.delete.failed": "Failed to delete recording",
+  "audio.status.recording": "Recording…",
+  "audio.status.processing": "Processing…",
+  "audio.status.failed": "Failed",
+  "audio.partialLabel": "Partial",
+  "audio.startedBy": "Started by {name}",
+  "audio.startedByUnknown": "—",
+  "audio.unknownMeeting": "—",
+  "audio.playbackUnsupportedHint": "Playback isn't supported in this browser — download to listen.",
+
+  // In-meeting audio recording (record control, live indicator, toasts,
+  // recorder warnings) — the meeting-sidebar "Audio" tab reuses the audio.*
+  // keys above for the clips list itself.
+  "audio.meeting.record": "Record",
+  "audio.meeting.recordTitle": "Start recording audio",
+  "audio.meeting.stopTitle": "Stop recording audio",
+  "audio.meeting.starting": "Starting…",
+  "audio.meeting.stopping": "Stopping…",
+  "audio.meeting.indicatorStartedBy": "Recording · started by {name}",
+  "audio.meeting.indicatorUnknown": "Recording",
+  "audio.meeting.startedToast": "{name} started recording audio",
+  "audio.meeting.stoppedToast": "Audio recording stopped",
+  "audio.meeting.partialStoppedToast": "Recording stopped unexpectedly — a partial clip was saved",
+  "audio.meeting.warningParticipantSilent": "{name} appears to be silent in the recording",
+  "audio.meeting.warningParticipantSilentUnknown":
+    "A participant appears to be silent in the recording",
+  "audio.meeting.warningMixSilent": "The recording isn't picking up any audio",
+  "audio.meeting.warningContextSuspended":
+    "Audio recording was paused by the browser — click anywhere to resume it",
+
   // Room and video
   "room.joining": "Joining room...",
   "room.error.generic": "An error occurred",
@@ -404,6 +456,7 @@ export const defaultTranslations: Record<string, string> = {
   "manage.deleteUserFailed": "Failed to delete user",
   "manage.tabUsers": "Users",
   "manage.tabGroups": "Groups",
+  "manage.tabMonitoring": "Monitoring",
   "manage.createUserTitle": "Create User",
   "manage.createUserButton": "Create User",
   "manage.createUserFailed": "Failed to create user",
@@ -556,6 +609,31 @@ export const defaultTranslations: Record<string, string> = {
   "translations.unsavedMessage": "You have {count} unsaved change(s). Leave anyway?",
   "translations.leave": "Leave",
   "translations.keepEditing": "Keep editing",
+
+  // Monitoring (admin-only operational error log + subsystem health strip)
+  "monitoring.subtitle":
+    "Newest 100 unresolved error buckets (10-minute aggregation per fingerprint). Resolving hides a bucket here — it does not delete history.",
+  "monitoring.colSeen": "Seen",
+  "monitoring.colSeverity": "Severity",
+  "monitoring.colSourceEvent": "Source / Event",
+  "monitoring.colCount": "Count",
+  "monitoring.colMessage": "Message / Context",
+  "monitoring.colActions": "Actions",
+  "monitoring.emptyTitle": "No unresolved errors",
+  "monitoring.emptySubtitle":
+    "Everything captured by the observability sink has been resolved or nothing has failed yet.",
+  "monitoring.resolve": "Resolve",
+  "monitoring.resolving": "Resolving…",
+  "monitoring.loadFailed": "Failed to load operational errors",
+  "monitoring.resolveFailed": "Failed to resolve",
+  "monitoring.healthSubsystemLabel": "recording-sweep",
+  "monitoring.healthHealthy": "Healthy",
+  "monitoring.healthStale": "Stale",
+  "monitoring.healthBooting": "Booting",
+  "monitoring.healthMissing": "No data",
+  "monitoring.healthLoadFailed": "Health check unavailable",
+  "monitoring.healthLastSuccess": "last success {age} ago",
+  "monitoring.healthNoRuns": "no successful run recorded yet",
 };
 
 export type TranslationKey = keyof typeof defaultTranslations;
@@ -580,6 +658,7 @@ const sectionLabels: Record<string, string> = {
   meetings: "Meetings",
   createMeeting: "Create Meeting",
   recordings: "Recordings",
+  audio: "Audio",
   room: "Room",
   appHeader: "App Header",
   video: "Video Room",
@@ -592,6 +671,7 @@ const sectionLabels: Record<string, string> = {
   confirmDialog: "Confirm Dialog",
   preview: "Preview",
   translations: "Translations Panel",
+  monitoring: "Monitoring",
 };
 
 export function getTranslationSections(): TranslationSection[] {

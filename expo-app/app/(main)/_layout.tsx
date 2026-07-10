@@ -110,6 +110,11 @@ function CustomDrawerContent() {
             Meetings
           </Typography>
         </Pressable>
+        <Pressable style={styles.navItem} onPress={() => router.navigate("/(main)/audio")}>
+          <Typography variant="body" weight="medium">
+            Audio
+          </Typography>
+        </Pressable>
         <Pressable style={styles.navItem} onPress={() => router.navigate("/(main)/files")}>
           <Typography variant="body" weight="medium">
             Files
@@ -142,6 +147,7 @@ export default function MainLayout() {
       }}
     >
       <Drawer.Screen name="meetings" options={{ title: "Meetings" }} />
+      <Drawer.Screen name="audio" options={{ title: "Audio" }} />
       <Drawer.Screen name="files" options={{ title: "Files" }} />
       <Drawer.Screen name="calendar" options={{ title: "Calendar" }} />
       <Drawer.Screen

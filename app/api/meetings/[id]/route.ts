@@ -3,8 +3,9 @@ import { IANAZone } from "luxon";
 import { nanoid } from "nanoid";
 import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { groupMember, meeting, meetingParticipant } from "@/db/schema";
+import { audio as audioTable, groupMember, meeting, meetingParticipant } from "@/db/schema";
 import { requireAdmin, requireGroupMember, requireGroupTeacher } from "@/lib/auth-helpers";
+import { deleteObjects } from "@/lib/s3-client";
 import { renameLinkedFolderIfPresent } from "@/lib/services/meeting-files-service";
 import type { AccessPolicy, EntryPolicy } from "@/lib/services/meeting-gates";
 
@@ -240,6 +241,23 @@ export async function DELETE(
 
   const { error } = await requireGroupTeacher(row.groupId);
   if (error) return error;
+
+  // Audio rows cascade with the meeting, but the R2 objects they point to
+  // don't — delete them first so we never orphan bytes in the bucket.
+  const audioRows = await db
+    .select({ r2Key: audioTable.r2Key, status: audioTable.status })
+    .from(audioTable)
+    .where(eq(audioTable.meetingId, id));
+  if (audioRows.some((audio) => audio.status === "recording" || audio.status === "processing")) {
+    return NextResponse.json(
+      { error: "This meeting has a recording that is active or finalizing" },
+      { status: 409 },
+    );
+  }
+  const audioKeys = audioRows.map((r) => r.r2Key).filter((key): key is string => key !== null);
+  if (audioKeys.length > 0) {
+    await deleteObjects(audioKeys);
+  }
 
   await db.delete(meeting).where(eq(meeting.id, id));
 

@@ -1,4 +1,5 @@
 import { defaultLocale } from "@/i18n/config";
+import type { AudioListItem } from "@/types/audio";
 import type { ChatMessage, CreateChatMessageParams, ToggleReactionParams } from "@/types/chat";
 import type { FileWithUrl, FolderDoc } from "@/types/files";
 import type { Group, GroupMember } from "@/types/group";
@@ -57,9 +58,20 @@ export interface JoinRoomResponse {
   role?: Role;
   groupId?: string;
   scheduledStart?: string;
+  /**
+   * Signed per-join in-meeting participant token (join/guest-join responses,
+   * and the /api/room/status "approved" branch for waiting-room admits).
+   * Gates the in-meeting recording GETs and the guest websocket upgrade —
+   * see lib/meeting-read-auth.ts. Session users receive one too but don't
+   * need to send it (their session already authorizes them).
+   */
+  participantToken?: string;
+  /** Opaque per-join identity used for waiting-room polling and moderation. */
+  participantId?: string;
 }
 
 export interface WaitingParticipant {
+  participantId: string;
   participantName: string;
   joinedAt: number;
 }
@@ -145,7 +157,7 @@ export const roomApi = {
 
   async pollStatus(params: {
     meetingId: string;
-    participantName: string;
+    participantId: string;
   }): Promise<JoinRoomResponse> {
     const response = await fetch("/api/room/status", {
       method: "POST",
@@ -161,7 +173,7 @@ export const roomApi = {
     return response.json();
   },
 
-  async approveParticipant(params: { meetingId: string; participantName: string }): Promise<void> {
+  async approveParticipant(params: { meetingId: string; participantId: string }): Promise<void> {
     const response = await fetch("/api/room/waiting/approve", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -174,7 +186,7 @@ export const roomApi = {
     }
   },
 
-  async rejectParticipant(params: { meetingId: string; participantName: string }): Promise<void> {
+  async rejectParticipant(params: { meetingId: string; participantId: string }): Promise<void> {
     const response = await fetch("/api/room/waiting/reject", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -996,6 +1008,210 @@ export const recordingsApi = {
       throw new Error(error.error || "Failed to list recordings");
     }
 
+    return response.json();
+  },
+};
+
+// Audio Recordings API Client (dashboard Audio tab — group-wide meeting audio
+// clips, distinct from the video `recordingsApi` above)
+export interface AudioUrlResponse {
+  url: string;
+  expiresAt: string;
+}
+
+export const audioApi = {
+  async list(groupId: string): Promise<AudioListItem[]> {
+    const params = new URLSearchParams({ groupId });
+    const response = await fetch(`/api/audio?${params}`);
+
+    if (!response.ok) {
+      const error = await response.json();
+      throw new Error(error.error || "Failed to list audio recordings");
+    }
+
+    const data = await response.json();
+    return data.recordings;
+  },
+
+  async getUrl(id: string, download = false): Promise<AudioUrlResponse> {
+    const params = download ? "?download=1" : "";
+    const response = await fetch(`/api/audio/${id}/url${params}`);
+
+    if (!response.ok) {
+      const error = await response.json();
+      throw new Error(error.error || "Failed to get audio recording URL");
+    }
+
+    return response.json();
+  },
+
+  async delete(id: string): Promise<void> {
+    const response = await fetch(`/api/audio/${id}`, { method: "DELETE" });
+
+    if (!response.ok) {
+      const error = await response.json();
+      throw new Error(error.error || "Failed to delete audio recording");
+    }
+  },
+};
+
+// In-meeting Audio Recording API Client (room/recording/* — live recorder
+// status, this meeting's clip list, and clip playback URLs). Distinct from
+// `audioApi` above (the dashboard's group-wide Audio tab). Callers should
+// pass the signed participant token minted by join/guest-join/status
+// whenever they have one — not only for guests. Session users may omit it,
+// but sending it alongside a session is harmless: lib/meeting-read-auth.ts's
+// authorizeMeetingRead checks for a session first and never reads this
+// header on that branch. Mobile-app WebView users in particular may be
+// signed in but lack the session cookie on this in-page fetch, so they rely
+// on this header being sent.
+export interface RoomRecordingActiveStatus {
+  audioId: string;
+  startedByName: string | null;
+  startedAt: string;
+}
+
+export interface MeetingAudioClip {
+  id: string;
+  name: string;
+  startedByName: string | null;
+  startedAt: string;
+  durationSec: number | null;
+  fileSize: number | null;
+  status: string;
+  partial: boolean;
+}
+
+function participantTokenHeaders(participantToken?: string | null): HeadersInit | undefined {
+  return participantToken ? { "x-participant-token": participantToken } : undefined;
+}
+
+export const roomRecordingApi = {
+  async status(
+    meetingId: string,
+    participantToken?: string | null,
+  ): Promise<{ active: RoomRecordingActiveStatus | null }> {
+    const response = await fetch(
+      `/api/room/recording/status?meetingId=${encodeURIComponent(meetingId)}`,
+      { headers: participantTokenHeaders(participantToken) },
+    );
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.error || "Failed to load recording status");
+    }
+    return response.json();
+  },
+
+  async list(
+    meetingId: string,
+    participantToken?: string | null,
+  ): Promise<{ recordings: MeetingAudioClip[] }> {
+    const response = await fetch(
+      `/api/room/recording/list?meetingId=${encodeURIComponent(meetingId)}`,
+      { headers: participantTokenHeaders(participantToken) },
+    );
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.error || "Failed to load recordings");
+    }
+    return response.json();
+  },
+
+  async clipUrl(
+    id: string,
+    meetingId: string,
+    participantToken?: string | null,
+  ): Promise<AudioUrlResponse> {
+    const response = await fetch(
+      `/api/room/recording/clip/${encodeURIComponent(id)}/url?meetingId=${encodeURIComponent(meetingId)}`,
+      { headers: participantTokenHeaders(participantToken) },
+    );
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      const message = error.error || "Failed to load recording URL";
+      throw new RoomRecordingApiError(message, response.status);
+    }
+    return response.json();
+  },
+};
+
+/** Thrown by roomRecordingApi with the response status attached — callers use
+ * `.status === 409` to distinguish "clip not ready yet" from a real failure. */
+export class RoomRecordingApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "RoomRecordingApiError";
+    this.status = status;
+  }
+}
+
+// ─── Admin monitoring (operational error log) ──────────────────────────────
+// Backs the admin-only Monitoring tab (see components/manage/MonitoringTable.tsx)
+// — GET/POST app/api/monitoring/errors/route.ts, admin-gated server-side.
+export interface OperationalErrorRow {
+  id: number;
+  bucketStart: string;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  severity: "warning" | "error" | "fatal";
+  source: string;
+  event: string;
+  fingerprint: string;
+  errorClass: string | null;
+  errorCode: string | null;
+  message: string;
+  stack: string | null;
+  groupId: string | null;
+  meetingId: string | null;
+  audioId: string | null;
+  userId: string | null;
+  requestId: string | null;
+  context: Record<string, unknown>;
+  occurrenceCount: number;
+  release: string | null;
+  resolvedAt: string | null;
+  resolvedBy: string | null;
+}
+
+export interface SubsystemHeartbeatRow {
+  subsystem: string;
+  processStartedAt: string;
+  lastAttemptAt: string | null;
+  lastSuccessAt: string | null;
+  lastFailureAt: string | null;
+  lastDurationMs: number | null;
+  lastErrorId: number | null;
+}
+
+export const monitoringApi = {
+  async listErrors(): Promise<{ errors: OperationalErrorRow[] }> {
+    const response = await fetch("/api/monitoring/errors");
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.error || "Failed to load operational errors");
+    }
+    return response.json();
+  },
+
+  async resolve(ids: number[]): Promise<void> {
+    const response = await fetch("/api/monitoring/errors", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids }),
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.error || "Failed to resolve error(s)");
+    }
+  },
+
+  async getHeartbeat(): Promise<{ heartbeat: SubsystemHeartbeatRow | null }> {
+    const response = await fetch("/api/monitoring/heartbeat");
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.error || "Failed to load subsystem health");
+    }
     return response.json();
   },
 };

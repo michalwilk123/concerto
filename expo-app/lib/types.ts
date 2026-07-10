@@ -30,6 +30,7 @@ export interface JoinRoomResponse {
 }
 
 export interface MobileMeetingJoinResponse {
+  participantId?: string;
   status: "joined" | "waiting_for_host" | "waiting_for_approval" | "waiting_for_start";
   authToken?: string;
   token?: string;
@@ -53,6 +54,26 @@ export interface StatusPollResponse {
   role?: string;
   groupId?: string;
   scheduledStart?: string;
+}
+
+export type AudioRecordingStatus = "recording" | "processing" | "ready" | "failed";
+
+// Mirrors GET /api/audio's row shape (app/api/audio/route.ts on the web side).
+export interface AudioRecording {
+  id: string;
+  name: string;
+  meetingId: string;
+  meetingName: string;
+  startedById: string | null;
+  startedByName: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  durationSec: number | null;
+  fileSize: number | null;
+  status: AudioRecordingStatus;
+  partial: boolean;
+  failureReason: string | null;
+  createdAt: string;
 }
 
 export interface FileWithUrl {

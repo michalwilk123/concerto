@@ -1,6 +1,7 @@
 "use client";
 
-import { Files, MessageSquare, UserCheck, Users } from "lucide-react";
+import { Files, MessageSquare, Mic, UserCheck, Users } from "lucide-react";
+import { MeetingAudioClipsPanel } from "@/components/audio/MeetingAudioRecording";
 import { MeetChatPanel } from "@/components/chat/MeetChatPanel";
 import { FileBrowserPanel } from "@/components/files/FileBrowserPanel";
 import { ResizableSidebar, type SidebarTabConfig } from "@/components/ResizableSidebar";
@@ -46,6 +47,7 @@ export default function Sidebar({
     },
     { id: "files", label: t("sidebar.files"), icon: <Files size={16} />, visible: true },
     { id: "chat", label: t("sidebar.chat"), icon: <MessageSquare size={16} />, visible: true },
+    { id: "audio", label: t("sidebar.audio"), icon: <Mic size={16} />, visible: true },
     {
       id: "waitingRoom",
       label: t("sidebar.waitingRoom"),
@@ -96,6 +98,11 @@ export default function Sidebar({
           waiting={waiting}
           onParticipantHandled={removeParticipant}
         />
+      )}
+      {activeTab === "audio" && meetingId && (
+        <div style={{ flex: 1, overflow: "auto", minHeight: 0 }}>
+          <MeetingAudioClipsPanel />
+        </div>
       )}
     </ResizableSidebar>
   );

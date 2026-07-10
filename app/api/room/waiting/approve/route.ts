@@ -6,10 +6,10 @@ import { meetingRoomService } from "@/lib/services/meeting-room";
 
 export async function POST(request: NextRequest) {
   const body = await request.json();
-  const { meetingId, participantName } = body;
+  const { meetingId, participantId } = body;
 
-  if (!meetingId || !participantName) {
-    return NextResponse.json({ error: "meetingId and participantName required" }, { status: 400 });
+  if (!meetingId || !participantId) {
+    return NextResponse.json({ error: "meetingId and participantId required" }, { status: 400 });
   }
 
   const roomOrError = await getOrRestoreRoom(meetingId);
@@ -24,16 +24,24 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "No active RTK session" }, { status: 400 });
   }
 
+  const waitingEntry = currentRoom.waitingRoom.get(participantId);
+  const participantName = waitingEntry?.participantName;
+  if (!participantName) {
+    return NextResponse.json({ error: "Participant not in waiting room" }, { status: 404 });
+  }
+
   try {
     const result = await meetingRoomService.approveWaitingParticipant({
       room: currentRoom,
       participantName,
+      participantId,
       role: "student",
       createParticipant: async () => {
         const { token } = await createRealtimeKitParticipant({
           room: currentRoom,
           rtkMeetingId: currentRoom.rtkMeetingId!,
           participantName,
+          participantId,
           role: "student",
         });
         return { token };
@@ -44,10 +52,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Participant not in waiting room" }, { status: 404 });
     }
 
-    currentRoom.approvedTokens.set(participantName, {
+    currentRoom.approvedTokens.set(participantId, {
       token: result.token,
       role: result.role,
       groupId: currentRoom.groupId,
+      userId: waitingEntry?.userId,
     });
 
     console.log(`[waiting/approve] Approved ${participantName} for meeting ${meetingId}`);

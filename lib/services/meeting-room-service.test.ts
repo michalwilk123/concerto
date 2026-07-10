@@ -136,12 +136,13 @@ test("service logic: joins a teacher immediately", async () => {
   const result = await service.joinMeeting({
     room,
     participantName: "Teacher A",
+    participantId: "Teacher A",
     meeting: defaultPolicy(),
     actor: teacherActor,
     createParticipant: async () => {
       room.participants.set("Teacher A", {
         rtkId: "rtk-teacher-a",
-        customParticipantId: "custom-teacher-a",
+        participantName: "custom-teacher-a",
         role: "teacher",
       });
       room.connectedTeachers.add("Teacher A");
@@ -164,6 +165,7 @@ test("service logic: does not allow non-teachers to join when no teacher is pres
   const result = await service.joinMeeting({
     room,
     participantName: "Guest A",
+    participantId: "Guest A",
     meeting: defaultPolicy(),
     actor: memberActor,
     createParticipant: async () => ({ token: "guest-token" }),
@@ -180,6 +182,7 @@ test("service logic: requiresApproval places a non-teacher in the waiting room",
   const result = await service.joinMeeting({
     room,
     participantName: "Student A",
+    participantId: "Student A",
     meeting: defaultPolicy({ requiresApproval: true }),
     actor: memberActor,
     userId: "user-1",
@@ -198,6 +201,7 @@ test("service logic: access_denied when a non-member tries to join a 'signed_in'
   const result = await service.joinMeeting({
     room,
     participantName: "Outsider",
+    participantId: "Outsider",
     meeting: defaultPolicy(),
     actor: { kind: "user", isGroupMember: false, isAssigned: false, isTeacher: false },
     createParticipant: async () => ({ token: "outsider-token" }),
@@ -213,6 +217,7 @@ test("service logic: entryPolicy 'anytime' allows a non-teacher to join with no 
   const result = await service.joinMeeting({
     room,
     participantName: "Student A",
+    participantId: "Student A",
     meeting: defaultPolicy({ entryPolicy: "anytime" }),
     actor: memberActor,
     createParticipant: async () => ({ token: "student-token" }),
@@ -232,6 +237,7 @@ test("service logic: entryPolicy 'at_start' blocks before scheduledStart and all
   const before = await service.joinMeeting({
     room,
     participantName: "Student A",
+    participantId: "Student A",
     meeting: defaultPolicy({ entryPolicy: "at_start", scheduledStart }),
     actor: memberActor,
     now: new Date("2026-06-01T11:00:00Z"),
@@ -242,6 +248,7 @@ test("service logic: entryPolicy 'at_start' blocks before scheduledStart and all
   const after = await service.joinMeeting({
     room,
     participantName: "Student A",
+    participantId: "Student A",
     meeting: defaultPolicy({ entryPolicy: "at_start", scheduledStart }),
     actor: memberActor,
     now: new Date("2026-06-01T12:30:00Z"),
@@ -258,6 +265,7 @@ test("service logic: entryPolicy 'at_start' still lets a teacher join early", as
   const result = await service.joinMeeting({
     room,
     participantName: "Teacher A",
+    participantId: "Teacher A",
     meeting: defaultPolicy({ entryPolicy: "at_start", scheduledStart }),
     actor: teacherActor,
     now: new Date("2026-06-01T11:00:00Z"),
@@ -278,7 +286,7 @@ test("service logic: kick propagates kickParticipants error and preserves local 
     participants: new Map([
       [
         "Student A",
-        { rtkId: "rtk-student-a", customParticipantId: "custom-a", role: "student" as const },
+        { rtkId: "rtk-student-a", participantName: "custom-a", role: "student" as const },
       ],
     ]),
     connectedTeachers: new Set(["Teacher A"]),
@@ -289,7 +297,7 @@ test("service logic: kick propagates kickParticipants error and preserves local 
     () =>
       service.kickParticipant({
         room,
-        participantName: "Student A",
+    participantId: "Student A",
         listParticipants: async () => [],
         kickParticipants: async () => {
           throw new Error("Missing Cloudflare Active Session config");
@@ -317,7 +325,7 @@ test("service logic: kicks a participant using RTK list fallback when local map 
 
   const result = await service.kickParticipant({
     room,
-    participantName: "Student A",
+    participantId: "rtk-student-a",
     listParticipants: async () => [{ id: "rtk-student-a", name: "Student A" }],
     kickParticipants: async (participantIds) => {
       kickedIds.push(participantIds);
@@ -356,6 +364,92 @@ test("service logic: ends meeting by kicking everyone and deleting room", async 
   assert.equal(room.allTeachersLeftTimer, undefined);
 });
 
+// Regression/feature: endMeeting must stop (not finalize) any active
+// recording before kicking everyone, but must not block room teardown on the
+// (async, injected) finalize pipeline.
+test("service logic: endMeeting stops an active recording before kicking participants, without blocking on it", async () => {
+  const room = createRoom();
+  let stopCalled: string | null = null;
+  let kickAllCalled = 0;
+  const deletedMeetingIds: string[] = [];
+
+  const service = new MeetingRoomService({
+    recording: {
+      getActiveRecording: async (meetingId) => {
+        assert.equal(meetingId, "meeting-1");
+        return { id: "audio-1" };
+      },
+      stopRecording: async ({ audioId }) => {
+        stopCalled = audioId;
+      },
+    },
+  });
+
+  await service.endMeeting({
+    meetingId: "meeting-1",
+    room,
+    kickAllParticipants: async () => {
+      kickAllCalled += 1;
+    },
+    deleteMeetingRoom: (meetingId) => {
+      deletedMeetingIds.push(meetingId);
+    },
+  });
+
+  assert.equal(stopCalled, "audio-1");
+  assert.equal(kickAllCalled, 1);
+  assert.deepEqual(deletedMeetingIds, ["meeting-1"]);
+});
+
+test("service logic: endMeeting is a no-op for recording when none is active (default no-op collaborator)", async () => {
+  const room = createRoom();
+  const service = new MeetingRoomService();
+  let kickAllCalled = 0;
+
+  // Default (no `recording` option passed) must not throw and must not
+  // affect the rest of the teardown.
+  await service.endMeeting({
+    meetingId: "meeting-1",
+    room,
+    kickAllParticipants: async () => {
+      kickAllCalled += 1;
+    },
+    deleteMeetingRoom: () => {},
+  });
+
+  assert.equal(kickAllCalled, 1);
+});
+
+test("service logic: endMeeting swallows a recording-stop error and still tears down the room", async () => {
+  const room = createRoom();
+  let kickAllCalled = 0;
+  const deletedMeetingIds: string[] = [];
+
+  const service = new MeetingRoomService({
+    recording: {
+      getActiveRecording: async () => {
+        throw new Error("db unavailable");
+      },
+      stopRecording: async () => undefined,
+    },
+    logger: { log: () => {}, error: () => {} },
+  });
+
+  await service.endMeeting({
+    meetingId: "meeting-1",
+    room,
+    kickAllParticipants: async () => {
+      kickAllCalled += 1;
+    },
+    deleteMeetingRoom: (meetingId) => {
+      deletedMeetingIds.push(meetingId);
+    },
+  });
+
+  assert.equal(kickAllCalled, 1, "room teardown must proceed even if the recording lookup throws");
+  assert.deepEqual(deletedMeetingIds, ["meeting-1"]);
+});
+
 test("service logic: kicks everyone after grace period when all teachers leave", async () => {
   const room = createRoom({
     participants: new Map([
@@ -363,7 +457,7 @@ test("service logic: kicks everyone after grace period when all teachers leave",
         "Teacher A",
         {
           rtkId: "rtk-teacher-a",
-          customParticipantId: "custom-teacher-a",
+          participantName: "custom-teacher-a",
           role: "teacher",
         },
       ],
@@ -371,13 +465,13 @@ test("service logic: kicks everyone after grace period when all teachers leave",
         "Student A",
         {
           rtkId: "rtk-student-a",
-          customParticipantId: "custom-student-a",
+          participantName: "custom-student-a",
           role: "student",
         },
       ],
     ]),
     connectedTeachers: new Set(["Teacher A"]),
-    waitingRoom: new Map([["Student B", { participantName: "Student B", joinedAt: Date.now() }]]),
+    waitingRoom: new Map([["Student B", { participantId: "Student B", participantName: "Student B", joinedAt: Date.now() }]]),
   });
   const service = new MeetingRoomService({ teacherGracePeriodMs: 5 });
   let kickAllCalled = 0;
@@ -386,7 +480,7 @@ test("service logic: kicks everyone after grace period when all teachers leave",
   service.handleParticipantLeft({
     meetingId: "meeting-1",
     room,
-    participantName: "Teacher A",
+    participantId: "Teacher A",
     kickAllParticipants: async () => {
       kickAllCalled += 1;
     },
@@ -404,6 +498,59 @@ test("service logic: kicks everyone after grace period when all teachers leave",
   assert.equal(room.connectedTeachers.size, 0);
 });
 
+// Regression/feature: the all-teachers-left grace-timeout is an implicit
+// "meeting ends" path (no explicit endMeeting call) and must stop a live
+// recording too, not just the one endMeeting handles explicitly.
+test("service logic: grace-timeout teardown also stops an active recording", async () => {
+  const room = createRoom({
+    participants: new Map([
+      [
+        "Teacher A",
+        {
+          rtkId: "rtk-teacher-a",
+          participantName: "custom-teacher-a",
+          role: "teacher",
+        },
+      ],
+    ]),
+    connectedTeachers: new Set(["Teacher A"]),
+  });
+  let stopCalled: string | null = null;
+  let kickAllCalled = 0;
+  const deletedMeetingIds: string[] = [];
+
+  const service = new MeetingRoomService({
+    teacherGracePeriodMs: 5,
+    recording: {
+      getActiveRecording: async (meetingId) => {
+        assert.equal(meetingId, "meeting-1");
+        return { id: "audio-1" };
+      },
+      stopRecording: async ({ audioId }) => {
+        stopCalled = audioId;
+      },
+    },
+  });
+
+  service.handleParticipantLeft({
+    meetingId: "meeting-1",
+    room,
+    participantId: "Teacher A",
+    kickAllParticipants: async () => {
+      kickAllCalled += 1;
+    },
+    deleteMeetingRoom: (meetingId) => {
+      deletedMeetingIds.push(meetingId);
+    },
+  });
+
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.equal(stopCalled, "audio-1");
+  assert.equal(kickAllCalled, 1);
+  assert.deepEqual(deletedMeetingIds, ["meeting-1"]);
+});
+
 test("service logic: keeps meeting active while another teacher remains connected", async () => {
   const room = createRoom({
     participants: new Map([
@@ -411,7 +558,7 @@ test("service logic: keeps meeting active while another teacher remains connecte
         "Teacher A",
         {
           rtkId: "rtk-teacher-a",
-          customParticipantId: "custom-teacher-a",
+          participantName: "custom-teacher-a",
           role: "teacher",
         },
       ],
@@ -419,7 +566,7 @@ test("service logic: keeps meeting active while another teacher remains connecte
         "Teacher B",
         {
           rtkId: "rtk-teacher-b",
-          customParticipantId: "custom-teacher-b",
+          participantName: "custom-teacher-b",
           role: "teacher",
         },
       ],
@@ -427,7 +574,7 @@ test("service logic: keeps meeting active while another teacher remains connecte
         "Student A",
         {
           rtkId: "rtk-student-a",
-          customParticipantId: "custom-student-a",
+          participantName: "custom-student-a",
           role: "student",
         },
       ],
@@ -441,7 +588,7 @@ test("service logic: keeps meeting active while another teacher remains connecte
   service.handleParticipantLeft({
     meetingId: "meeting-1",
     room,
-    participantName: "Teacher A",
+    participantId: "Teacher A",
     kickAllParticipants: async () => {
       kickAllCalled += 1;
     },
@@ -462,7 +609,7 @@ test("service logic: keeps meeting active while another teacher remains connecte
   service.handleParticipantLeft({
     meetingId: "meeting-1",
     room,
-    participantName: "Teacher B",
+    participantId: "Teacher B",
     kickAllParticipants: async () => {
       kickAllCalled += 1;
     },

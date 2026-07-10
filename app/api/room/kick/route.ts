@@ -22,7 +22,7 @@ export async function POST(request: NextRequest) {
   try {
     const result = await meetingRoomService.kickParticipant({
       room: currentRoom,
-      participantName: targetIdentity,
+      participantId: targetIdentity,
       listParticipants: async () => {
         const rtkParticipants = await listParticipants(currentRoom.rtkMeetingId!);
         return rtkParticipants.map((participant) => ({

@@ -1,6 +1,15 @@
 "use client";
 
-import { Calendar, FolderOpen, HardDrive, Languages, Music, Smartphone, X } from "lucide-react";
+import {
+  Calendar,
+  FolderOpen,
+  HardDrive,
+  Languages,
+  Mic,
+  Music,
+  Smartphone,
+  X,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { ButtonGroup, type ButtonGroupItem } from "@/components/ui/button-group";
 import { IconButton } from "@/components/ui/icon-button";
@@ -85,6 +94,12 @@ export function DashboardSidebar({
       label: t("common.navigation.meetings"),
       icon: <Music size={18} />,
       onClick: () => navigate(buildDashboardUrl(groupId, { tab: "meetings" })),
+    },
+    {
+      id: "audio",
+      label: t("common.navigation.audio"),
+      icon: <Mic size={18} />,
+      onClick: () => navigate(buildDashboardUrl(groupId, { tab: "audio" })),
     },
     ...(isAdmin
       ? [

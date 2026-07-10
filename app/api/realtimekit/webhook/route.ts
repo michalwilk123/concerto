@@ -1,12 +1,13 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { kickAllActiveSessionParticipants } from "@/lib/realtimekit";
+import { authenticateRealtimeKitWebhook } from "@/lib/realtimekit-webhook";
 import { rooms } from "@/lib/room-store";
-import { MeetingRoomService } from "@/lib/services/meeting-room-service";
-
-const TEACHER_GRACE_PERIOD_MS = 15_000;
-const meetingRoomService = new MeetingRoomService({
-  teacherGracePeriodMs: TEACHER_GRACE_PERIOD_MS,
-});
+// Use the shared production singleton (wired to the real RecordingService in
+// lib/services/meeting-room.ts) rather than a locally-constructed instance —
+// a local `new MeetingRoomService()` here would default to the no-op
+// recording lifecycle, so the all-teachers-left grace-timeout teardown would
+// silently never stop an active recording.
+import { meetingRoomService } from "@/lib/services/meeting-room";
 
 /** Find the DB meeting ID for a given RTK meeting ID by scanning rooms */
 function findMeetingIdByRtkId(rtkMeetingId: string): string | undefined {
@@ -18,7 +19,20 @@ function findMeetingIdByRtkId(rtkMeetingId: string): string | undefined {
 
 export async function POST(request: NextRequest) {
   try {
-    const event = await request.json();
+    const auth = await authenticateRealtimeKitWebhook(request);
+    if (!auth.ok) {
+      // 401: verifiably invalid/forged — permanent reject. 503: could not be
+      // verified at all (key fetch failed) — retryable, so RTK redelivers
+      // the event once verification is possible again instead of it being
+      // lost (see lib/realtimekit-webhook.ts's doc comment).
+      const message =
+        auth.status === 503
+          ? "RealtimeKit webhook signature could not be verified"
+          : "Invalid RealtimeKit signature";
+      return new NextResponse(message, { status: auth.status });
+    }
+    const body = auth.body;
+    const event = JSON.parse(body.toString("utf8"));
     console.log(
       `[webhook] Received event: ${event.event}, rtkMeetingId: ${event.meeting?.id ?? "NONE"}`,
     );
@@ -39,13 +53,13 @@ export async function POST(request: NextRequest) {
     }
 
     if (event.event === "meeting.participantLeft") {
-      const participantName = event.participant?.name;
+      const participantId = event.participant?.customParticipantId;
 
-      if (participantName) {
+      if (participantId) {
         meetingRoomService.handleParticipantLeft({
           meetingId,
           room,
-          participantName,
+          participantId,
           kickAllParticipants: async (rtkMeetingId) => {
             await kickAllActiveSessionParticipants(rtkMeetingId);
           },
@@ -57,14 +71,15 @@ export async function POST(request: NextRequest) {
     }
 
     if (event.event === "meeting.participantJoined") {
-      const participantName = event.participant?.name;
+      const participantId = event.participant?.customParticipantId;
 
-      if (participantName) {
-        meetingRoomService.handleParticipantJoined({ room, participantName });
+      if (participantId) {
+        meetingRoomService.handleParticipantJoined({ room, participantId });
       }
     }
   } catch (err) {
     console.error("Webhook error:", err);
+    return new NextResponse(null, { status: 500 });
   }
   return new NextResponse(null, { status: 200 });
 }

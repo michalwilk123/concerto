@@ -1,0 +1,41 @@
+name: E2E (Playwright)
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  e2e:
+    name: Playwright smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Install Playwright browsers
+        run: bunx playwright install --with-deps chromium
+
+      # test:e2e itself brings up the throwaway Postgres (docker compose,
+      # ubuntu-latest ships Docker + Compose v2 preinstalled), boots the real
+      # app with E2E_STUB_EXTERNALS=true (no RTK/S3 secrets needed anywhere
+      # in this job), runs the Playwright suite, and tears the stack back
+      # down — see package.json's "test:e2e" script and e2e/README.md.
+      - name: Run E2E harness
+        run: bun run test:e2e
+
+      - name: Upload Playwright report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7

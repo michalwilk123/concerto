@@ -20,33 +20,33 @@ export default function WaitingRoomPanel({
   const { t } = useTranslation();
   const [processing, setProcessing] = useState<Set<string>>(new Set());
 
-  const handleApprove = async (participantName: string) => {
-    setProcessing((prev) => new Set(prev).add(participantName));
+  const handleApprove = async (participantId: string, participantName: string) => {
+    setProcessing((prev) => new Set(prev).add(participantId));
     try {
-      await roomApi.approveParticipant({ meetingId, participantName });
+      await roomApi.approveParticipant({ meetingId, participantId });
       onParticipantHandled(participantName);
     } catch (err) {
       console.error("Failed to approve participant:", err);
     } finally {
       setProcessing((prev) => {
         const next = new Set(prev);
-        next.delete(participantName);
+        next.delete(participantId);
         return next;
       });
     }
   };
 
-  const handleReject = async (participantName: string) => {
-    setProcessing((prev) => new Set(prev).add(participantName));
+  const handleReject = async (participantId: string, participantName: string) => {
+    setProcessing((prev) => new Set(prev).add(participantId));
     try {
-      await roomApi.rejectParticipant({ meetingId, participantName });
+      await roomApi.rejectParticipant({ meetingId, participantId });
       onParticipantHandled(participantName);
     } catch (err) {
       console.error("Failed to reject participant:", err);
     } finally {
       setProcessing((prev) => {
         const next = new Set(prev);
-        next.delete(participantName);
+        next.delete(participantId);
         return next;
       });
     }
@@ -54,7 +54,7 @@ export default function WaitingRoomPanel({
 
   const handleAdmitAll = async () => {
     for (const participant of waiting) {
-      await handleApprove(participant.participantName);
+      await handleApprove(participant.participantId, participant.participantName);
     }
   };
 
@@ -98,7 +98,7 @@ export default function WaitingRoomPanel({
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {waiting.map((participant) => (
             <div
-              key={participant.participantName}
+              key={participant.participantId}
               style={{
                 display: "flex",
                 alignItems: "center",
@@ -120,15 +120,15 @@ export default function WaitingRoomPanel({
                     id: "admit",
                     label: t("waiting.admit"),
                     tone: "primary",
-                    onClick: () => handleApprove(participant.participantName),
-                    loading: processing.has(participant.participantName),
+                    onClick: () => handleApprove(participant.participantId, participant.participantName),
+                    loading: processing.has(participant.participantId),
                   },
                   {
                     id: "reject",
                     label: t("waiting.reject"),
                     tone: "danger",
-                    onClick: () => handleReject(participant.participantName),
-                    loading: processing.has(participant.participantName),
+                    onClick: () => handleReject(participant.participantId, participant.participantName),
+                    loading: processing.has(participant.participantId),
                   },
                 ]}
               />

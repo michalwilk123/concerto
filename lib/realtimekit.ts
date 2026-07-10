@@ -1,3 +1,4 @@
+import { isE2eStubExternals } from "@/lib/e2e-stub";
 import type { Role } from "@/types/room";
 
 const CF_API_BASE_URL = "https://api.cloudflare.com/client/v4";
@@ -10,12 +11,22 @@ const RTK_APP_ID = process.env.RTK_APP_ID || process.env.RTK_ORG_ID || "";
 const CF_API_TOKEN = process.env.CLOUDFLARE_API_TOKEN || "";
 
 function assertRealtimeKitConfig(): void {
+  // E2E harness: every caller of this function short-circuits before
+  // touching Cloudflare, so config is irrelevant — never throw here.
+  if (isE2eStubExternals()) return;
   if (!CF_ACCOUNT_ID || !RTK_APP_ID || !CF_API_TOKEN) {
     throw new Error(
       "Missing Cloudflare RealtimeKit config (RTK_ACCOUNT_ID/CLOUDFLARE_ACCOUNT_ID, RTK_APP_ID, CLOUDFLARE_API_TOKEN)",
     );
   }
 }
+
+// ─── E2E stub state ─────────────────────────────────────────────────────────
+// Deterministic fake ids/tokens, shaped exactly like the real return types,
+// so callers (app/api/room/join, meeting-room-service, etc.) never see a
+// difference beyond the values themselves. No network call is made.
+let e2eMeetingCounter = 0;
+let e2eParticipantCounter = 0;
 
 async function cfFetch(path: string, options: RequestInit = {}): Promise<Response> {
   const method = options.method || "GET";
@@ -90,6 +101,12 @@ async function rtkFetch(path: string, options: RequestInit = {}): Promise<Respon
 }
 
 export async function createMeeting(): Promise<string> {
+  if (isE2eStubExternals()) {
+    e2eMeetingCounter += 1;
+    const id = `e2e-rtk-${e2eMeetingCounter}`;
+    console.log(`[e2e-stub] realtimekit.createMeeting() → ${id} (no network call)`);
+    return id;
+  }
   const res = await rtkFetch("/meetings", { method: "POST", body: JSON.stringify({}) });
   const data = await res.json();
   return data.data.id;
@@ -101,6 +118,14 @@ export async function addParticipant(
   presetName: string,
   customParticipantId: string,
 ): Promise<{ id: string; token: string }> {
+  if (isE2eStubExternals()) {
+    e2eParticipantCounter += 1;
+    const id = `e2e-rtk-participant-${e2eParticipantCounter}`;
+    console.log(
+      `[e2e-stub] realtimekit.addParticipant(${meetingId}, ${name}, ${presetName}) → ${id} (no network call)`,
+    );
+    return { id, token: "e2e-fake-rtk-token" };
+  }
   const res = await rtkFetch(`/meetings/${meetingId}/participants`, {
     method: "POST",
     body: JSON.stringify({
@@ -114,6 +139,10 @@ export async function addParticipant(
 }
 
 export async function removeParticipant(meetingId: string, participantId: string): Promise<void> {
+  if (isE2eStubExternals()) {
+    console.log(`[e2e-stub] realtimekit.removeParticipant(${meetingId}, ${participantId}) — no-op`);
+    return;
+  }
   await rtkFetch(`/meetings/${meetingId}/participants/${participantId}`, {
     method: "DELETE",
   });
@@ -124,6 +153,12 @@ export async function updateParticipantPreset(
   participantId: string,
   presetName: string,
 ): Promise<void> {
+  if (isE2eStubExternals()) {
+    console.log(
+      `[e2e-stub] realtimekit.updateParticipantPreset(${meetingId}, ${participantId}, ${presetName}) — no-op`,
+    );
+    return;
+  }
   await rtkFetch(`/meetings/${meetingId}/participants/${participantId}`, {
     method: "PATCH",
     body: JSON.stringify({ preset_name: presetName }),
@@ -135,6 +170,9 @@ export async function listParticipants(
 ): Promise<
   Array<{ id: string; name: string; preset_name: string; custom_participant_id?: string }>
 > {
+  if (isE2eStubExternals()) {
+    return [];
+  }
   const res = await rtkFetch(`/meetings/${meetingId}/participants`);
   const data = await res.json();
   return data.data;
@@ -149,6 +187,12 @@ export async function kickActiveSessionParticipants(params: {
   if (participantIds.length === 0) {
     return;
   }
+  if (isE2eStubExternals()) {
+    console.log(
+      `[e2e-stub] realtimekit.kickActiveSessionParticipants(${meetingId}, [${participantIds.join(", ")}]) — no-op`,
+    );
+    return;
+  }
   await cfFetch(
     `/accounts/${CF_ACCOUNT_ID}/realtime/kit/${RTK_APP_ID}/meetings/${meetingId}/active-session/kick`,
     {
@@ -160,6 +204,10 @@ export async function kickActiveSessionParticipants(params: {
 
 export async function kickAllActiveSessionParticipants(meetingId: string): Promise<void> {
   assertRealtimeKitConfig();
+  if (isE2eStubExternals()) {
+    console.log(`[e2e-stub] realtimekit.kickAllActiveSessionParticipants(${meetingId}) — no-op`);
+    return;
+  }
   await cfFetch(
     `/accounts/${CF_ACCOUNT_ID}/realtime/kit/${RTK_APP_ID}/meetings/${meetingId}/active-session/kick-all`,
     {
@@ -188,6 +236,9 @@ export interface RtkRecording {
 }
 
 export async function listRecordings(): Promise<RtkRecording[]> {
+  if (isE2eStubExternals()) {
+    return [];
+  }
   const res = await rtkFetch("/recordings");
   const data = await res.json();
   return data.data ?? [];

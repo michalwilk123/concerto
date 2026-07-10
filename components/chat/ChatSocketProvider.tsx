@@ -24,14 +24,24 @@ interface ChatSocketValue {
   leaveRoom: (meetingId: string) => void;
   /** Register a raw-message listener; returns an unsubscribe function. */
   addMessageListener: (listener: MessageListener) => () => void;
+  /**
+   * Sessionless guests have no cookie to authenticate the socket upgrade with,
+   * so they present the signed per-join participant token instead (server
+   * reads it from the `?pt=` query param — see server.mjs's resolveSocketAuth).
+   * Signed-in users never need this; call with `null` to clear on leave.
+   * Set by the meet page once it has a participant token (join/guest-join/
+   * status-approved response) — see components/audio/MeetingAudioRecording.tsx.
+   */
+  setGuestToken: (token: string | null) => void;
 }
 
 const ChatSocketContext = createContext<ChatSocketValue | null>(null);
 
-function getChatSocketUrl() {
+function getChatSocketUrl(participantToken?: string | null) {
   if (typeof window === "undefined") return "";
   const protocol = window.location.protocol === "https:" ? "wss" : "ws";
-  return `${protocol}://${window.location.host}/ws/chat`;
+  const base = `${protocol}://${window.location.host}/ws/chat`;
+  return participantToken ? `${base}?pt=${encodeURIComponent(participantToken)}` : base;
 }
 
 const BASE_BACKOFF_MS = 1_000;
@@ -54,7 +64,11 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
   const reconnectTimerRef = useRef<number | null>(null);
   const backoffRef = useRef(BASE_BACKOFF_MS);
   const shouldConnectRef = useRef(false);
+  const guestTokenRef = useRef<string | null>(null);
   const [status, setStatus] = useState<ChatSocketStatus>("closed");
+  // Only its presence (not its value) needs to retrigger the connect effect —
+  // the actual token is read from guestTokenRef at connect time.
+  const [hasGuestToken, setHasGuestToken] = useState(false);
 
   const clearReconnect = useCallback(() => {
     if (reconnectTimerRef.current !== null) {
@@ -74,7 +88,10 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
     }
 
     setStatus("connecting");
-    const ws = new WebSocket(getChatSocketUrl());
+    // Session users authenticate the upgrade via their cookie — never send a
+    // guest token for them, even if one happens to be set (byte-for-byte
+    // unchanged behavior for the existing signed-in path).
+    const ws = new WebSocket(getChatSocketUrl(isAuthenticated ? null : guestTokenRef.current));
     wsRef.current = ws;
 
     ws.onopen = () => {
@@ -112,11 +129,13 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
     ws.onerror = () => {
       ws.close();
     };
-  }, [clearReconnect]);
+  }, [clearReconnect, isAuthenticated]);
 
-  // Open on authentication (page init); tear down on logout / unmount.
+  // Open once the caller is either signed in (page init) or a guest holding a
+  // participant token (set by the meet page once join/guest-join/status
+  // resolves); tear down on logout / guest-token clear / unmount.
   useEffect(() => {
-    if (!isAuthenticated) {
+    if (!isAuthenticated && !hasGuestToken) {
       shouldConnectRef.current = false;
       clearReconnect();
       currentRoomRef.current = null;
@@ -136,7 +155,7 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
       wsRef.current?.close();
       wsRef.current = null;
     };
-  }, [isAuthenticated, connect, clearReconnect]);
+  }, [isAuthenticated, hasGuestToken, connect, clearReconnect]);
 
   const joinRoom = useCallback((meetingId: string) => {
     currentRoomRef.current = meetingId;
@@ -163,9 +182,14 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const setGuestToken = useCallback((token: string | null) => {
+    guestTokenRef.current = token;
+    setHasGuestToken(token != null);
+  }, []);
+
   const value = useMemo<ChatSocketValue>(
-    () => ({ status, joinRoom, leaveRoom, addMessageListener }),
-    [status, joinRoom, leaveRoom, addMessageListener],
+    () => ({ status, joinRoom, leaveRoom, addMessageListener, setGuestToken }),
+    [status, joinRoom, leaveRoom, addMessageListener, setGuestToken],
   );
 
   return <ChatSocketContext.Provider value={value}>{children}</ChatSocketContext.Provider>;

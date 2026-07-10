@@ -44,9 +44,22 @@ function MeetContent() {
     | "waitingForStart"
   >("init");
   const [participantName, setParticipantName] = useState("");
+  const [participantId, setParticipantId] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [role, setRole] = useState<Role | null>(null);
   const [groupId, setGroupId] = useState<string | null>(null);
+  // Signed in-meeting participant token — arrives via join/guest-join, or the
+  // waiting-room "approved" branch of /api/room/status. Gates the in-meeting
+  // recording GETs and the guest websocket upgrade (see
+  // components/audio/MeetingAudioRecording.tsx).
+  const [participantToken, setParticipantToken] = useState<string | null>(null);
+  // Mobile-only: the Better Auth session token forwarded by the WebView shell
+  // (expo-app/app/(main)/meeting-webview.tsx's `sessionToken` hash param).
+  // Distinct from `token` above, which in mobile mode holds the RTK
+  // meeting-join token (VideoRoom's RTK `authToken`) — that token is not a
+  // Better Auth credential and cannot authenticate the participant-token
+  // exchange below.
+  const [mobileSessionToken, setMobileSessionToken] = useState<string | null>(null);
   const [scheduledStart, setScheduledStart] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [autoJoinAttempt, setAutoJoinAttempt] = useState(false);
@@ -69,6 +82,29 @@ function MeetContent() {
     const mobileParticipantName = hashParams.get("participantName");
     const mobileRole = hashParams.get("role");
     const mobileGroupId = hashParams.get("groupId");
+    // The Better Auth session token the WebView shell forwards alongside the
+    // RTK mobileToken above (see expo-app/.../meeting-webview.tsx's
+    // `sessionToken` hash param). Kept separate from `token`/RTK-token —
+    // used only as the Bearer credential for the participant-token exchange
+    // effect below.
+    const mobileSessionTokenParam = hashParams.get("sessionToken");
+    // The stable server-minted participantId the mobile app got back from
+    // its own /api/mobile/meetings/[meetingId]/join call (see
+    // expo-app/app/(main)/meeting-webview.tsx's `participantId` hash param).
+    // Required — alongside mobileSessionTokenParam above — by the
+    // participant-token exchange effect below: that effect authenticates via
+    // mobileSessionToken but the in-memory room's live-presence check is
+    // keyed by participantId, not display name, so without this the exchange
+    // never fires and the WebView never gets a participantToken.
+    const mobileParticipantIdParam = hashParams.get("participantId");
+    // Defensive/forward-compatible: the mobile app's join call
+    // (app/api/mobile/meetings/[meetingId]/join & .../status) does not yet
+    // mint/forward a signed participantToken the way roomApi.join/guestJoin
+    // and the waiting-room "approved" branch do, so this is absent today.
+    // Read it anyway so this path picks it up for free once that's added —
+    // until then, mobile/WebView users get their participantToken via the
+    // exchange effect below instead.
+    const mobileParticipantToken = hashParams.get("participantToken");
 
     if (!mobileToken || !mobileParticipantName || !mobileGroupId) {
       return;
@@ -78,6 +114,9 @@ function MeetContent() {
     setToken(mobileToken);
     setRole(mobileRole === "teacher" ? "teacher" : "student");
     setGroupId(mobileGroupId);
+    if (mobileParticipantIdParam) setParticipantId(mobileParticipantIdParam);
+    if (mobileParticipantToken) setParticipantToken(mobileParticipantToken);
+    if (mobileSessionTokenParam) setMobileSessionToken(mobileSessionTokenParam);
     setErrorMessage(null);
     setAutoJoinAttempt(false);
     setStartMediaOnLoad(hashParams.get("autoStartMedia") === "1");
@@ -87,6 +126,65 @@ function MeetContent() {
 
     window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
   }, [initialized, meetingId]);
+
+  // Mobile WebView sessions above arrive over a sessionless page (auth via
+  // hash params only, no cookie) and — until the mobile app forwards a
+  // signed participantToken of its own — have nothing to authenticate the
+  // in-meeting recording GETs with (see components/audio/MeetingAudioRecording.tsx
+  // and lib/meeting-read-auth.ts). Exchange the Better Auth session token
+  // forwarded via the `sessionToken` hash param (mobileSessionToken state —
+  // NOT `token`, which in mobile mode holds the RTK meeting-join token and
+  // cannot authenticate this route) for a participant token via
+  // /api/room/participant-token. Non-blocking: failure just means the
+  // recording panel has no data — the meeting itself is unaffected.
+  useEffect(() => {
+    if (
+      !mobileMode ||
+      phase !== "room" ||
+      !mobileSessionToken ||
+      participantToken ||
+      !meetingId ||
+      !participantId
+    )
+      return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const response = await fetch("/api/room/participant-token", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${mobileSessionToken}`,
+          },
+          // The in-memory room knows this user by the display name they
+          // actually joined with (participantName state, set from the
+          // mobile hash params above or the name-entry form) — not
+          // necessarily their account name. The route's live-presence check
+          // requires the two to match, so this must be the join name, not
+          // left to default to the session's account name.
+          body: JSON.stringify({ meetingId, participantId, participantName }),
+        });
+        if (!response.ok || cancelled) return;
+        const data = await response.json();
+        if (!cancelled && data?.participantToken) {
+          setParticipantToken(data.participantToken);
+        }
+      } catch (error) {
+        console.error("Failed to exchange session token for participant token:", error);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    mobileMode,
+    phase,
+    mobileSessionToken,
+    participantToken,
+    meetingId,
+    participantId,
+    participantName,
+  ]);
 
   useEffect(() => {
     if (!meetingId || initialized) return;
@@ -106,6 +204,30 @@ function MeetContent() {
           // Ignore invalid session payload.
         }
       }
+      // Wait for the auth check to resolve before deciding the join mode. A
+      // signed-in user can still land here via a `?name=` deep link
+      // (guestName) — e.g. a shared quick-join link — and MUST go through the
+      // authenticated join flow (roomApi.join), never guest-join: guest-join
+      // records no userId on the waiting-room entry, so if the meeting
+      // requires approval, canClaimApprovedToken (lib/room-store.ts) can
+      // never let a signed-in poller claim that unbound approval and
+      // app/api/room/status 403s them forever. guestName is only meant as a
+      // convenience for genuinely signed-out visitors, so the authenticated
+      // branch takes priority over it whenever a session exists.
+      if (authPending) return;
+
+      const userName = authSession?.user?.name ?? null;
+      if (userName) {
+        if (!cancelled) {
+          setParticipantName(userName);
+          setAutoJoinAttempt(true);
+          setPhase("joining");
+          joinModeRef.current = "joining";
+        }
+        setInitialized(true);
+        return;
+      }
+
       if (guestName) {
         if (!cancelled) {
           setParticipantName(guestName);
@@ -115,18 +237,9 @@ function MeetContent() {
         setInitialized(true);
         return;
       }
-      if (!authPending) {
-        const userName = authSession?.user?.name ?? null;
-        if (userName && !cancelled) {
-          setParticipantName(userName);
-          setAutoJoinAttempt(true);
-          setPhase("joining");
-          joinModeRef.current = "joining";
-        } else if (!cancelled) {
-          setPhase("nameEntry");
-        }
-        setInitialized(true);
-      }
+
+      if (!cancelled) setPhase("nameEntry");
+      setInitialized(true);
     })();
     return () => {
       cancelled = true;
@@ -143,6 +256,7 @@ function MeetContent() {
             ? await roomApi.guestJoin({ meetingId, participantName })
             : await roomApi.join({ meetingId, participantName });
         if (cancelled) return;
+        setParticipantId(result.participantId ?? null);
 
         if (result.status === "waiting_for_host") {
           setPhase("waitingForHost");
@@ -161,6 +275,7 @@ function MeetContent() {
         setToken(result.token ?? null);
         setRole((result.role || "student") as Role);
         setGroupId(result.groupId ?? null);
+        setParticipantToken(result.participantToken ?? null);
         setErrorMessage(null);
         setPhase("room");
       } catch (error) {
@@ -212,7 +327,7 @@ function MeetContent() {
         phase !== "waitingForApproval" &&
         phase !== "waitingForStart") ||
       !meetingId ||
-      !participantName
+      !participantId
     ) {
       return;
     }
@@ -221,13 +336,14 @@ function MeetContent() {
 
     const poll = async () => {
       try {
-        const result = await roomApi.pollStatus({ meetingId, participantName });
+        const result = await roomApi.pollStatus({ meetingId, participantId });
         if (cancelled) return;
 
         if (result.status === "approved") {
           setToken(result.token ?? null);
           setRole((result.role || "student") as Role);
           setGroupId(result.groupId ?? null);
+          setParticipantToken(result.participantToken ?? null);
           setPhase("room");
           return;
         }
@@ -262,7 +378,7 @@ function MeetContent() {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [phase, meetingId, participantName, t]);
+  }, [phase, meetingId, participantId, t]);
 
   // Persist session to sessionStorage so it survives page refreshes
   useEffect(() => {
@@ -285,6 +401,7 @@ function MeetContent() {
         participantName={participantName}
         role={role}
         groupId={groupId}
+        participantToken={participantToken}
         startMediaOnLoad={startMediaOnLoad}
         mobileMode={mobileMode}
         onLeave={() => {

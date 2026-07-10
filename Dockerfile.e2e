@@ -1,0 +1,13 @@
+# Optional fully-containerized E2E app image — based on Dockerfile.dev (same
+# oven/bun:slim base + ffmpeg for the audio finalize pipeline). Only used by
+# docker-compose.e2e.yml's `app` service, itself only started when the
+# "full" profile is requested (`docker compose -f docker-compose.e2e.yml
+# --profile full up`). The default `test:e2e` path does NOT use this file —
+# it runs the app on the host via Playwright's `webServer` instead (see
+# e2e/README.md for why). This exists so the app itself is provably
+# container-runnable with zero host bun install, for CI runners or parity
+# checks that want that.
+FROM oven/bun:slim
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+  && rm -rf /var/lib/apt/lists/*

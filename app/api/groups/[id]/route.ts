@@ -1,8 +1,9 @@
 import { and, eq } from "drizzle-orm";
 import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { group, groupMember } from "@/db/schema";
+import { audio as audioTable, group, groupMember } from "@/db/schema";
 import { requireAdmin, requireGroupMember } from "@/lib/auth-helpers";
+import { deleteObjects } from "@/lib/s3-client";
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -70,6 +71,23 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
     .limit(1);
   if (existing?.isDefault) {
     return NextResponse.json({ error: "The default group cannot be deleted" }, { status: 403 });
+  }
+
+  // Audio rows cascade with the group, but the R2 objects they point to don't —
+  // delete them first so we never orphan bytes in the bucket.
+  const audioRows = await db
+    .select({ r2Key: audioTable.r2Key, status: audioTable.status })
+    .from(audioTable)
+    .where(eq(audioTable.groupId, id));
+  if (audioRows.some((audio) => audio.status === "recording" || audio.status === "processing")) {
+    return NextResponse.json(
+      { error: "This group has a recording that is active or finalizing" },
+      { status: 409 },
+    );
+  }
+  const audioKeys = audioRows.map((r) => r.r2Key).filter((key): key is string => key !== null);
+  if (audioKeys.length > 0) {
+    await deleteObjects(audioKeys);
   }
 
   const [deleted] = await db.delete(group).where(eq(group.id, id)).returning();

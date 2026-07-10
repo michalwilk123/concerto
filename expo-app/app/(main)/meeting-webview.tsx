@@ -69,6 +69,7 @@ export default function MeetingWebViewScreen() {
   const participantName = user?.name?.trim() ?? "";
   const [phase, setPhase] = useState<MeetingPhase>("joining");
   const [roomToken, setRoomToken] = useState<string | null>(null);
+  const [participantId, setParticipantId] = useState<string | null>(null);
   const [role, setRole] = useState<"teacher" | "student" | null>(null);
   const [groupId, setGroupId] = useState<string | null>(null);
   const [scheduledStart, setScheduledStart] = useState<string | null>(null);
@@ -77,6 +78,7 @@ export default function MeetingWebViewScreen() {
 
   const applyJoinResult = useCallback(
     (result: MobileMeetingJoinResponse | StatusPollResponse) => {
+      if ("participantId" in result && result.participantId) setParticipantId(result.participantId);
       if (result.status === "joined" || result.status === "approved") {
         const nextToken = result.token ?? null;
         const nextGroupId = result.groupId ?? null;
@@ -234,13 +236,13 @@ export default function MeetingWebViewScreen() {
       return;
     }
 
-    if (!meetingId || !participantName) {
+    if (!meetingId || !participantId) {
       return;
     }
 
     const interval = setInterval(() => {
       void meetingsApi
-        .pollStatus(meetingId, participantName)
+        .pollStatus(meetingId, participantId)
         .then((result) => {
           if (phase === "waiting_for_start") {
             if (result.status === "waiting_for_start") {
@@ -265,7 +267,7 @@ export default function MeetingWebViewScreen() {
     }, 3000);
 
     return () => clearInterval(interval);
-  }, [applyJoinResult, joinMeeting, meetingId, participantName, phase]);
+  }, [applyJoinResult, joinMeeting, meetingId, participantId, phase]);
 
   const meetingUrl = useMemo(() => {
     if (!meetingId || !participantName || !roomToken || !role || !groupId) {
@@ -273,6 +275,9 @@ export default function MeetingWebViewScreen() {
     }
 
     const hashParams = new URLSearchParams({
+      // RTK meeting join token — used ONLY to init the RealtimeKit SDK
+      // (VideoRoom's `token` prop -> initMeeting({ authToken })). This is
+      // NOT a credential the web page's own APIs accept.
       mobileToken: roomToken,
       participantName,
       role,
@@ -280,9 +285,34 @@ export default function MeetingWebViewScreen() {
       autoStartMedia: "1",
       mobileMode: "1",
     });
+    // The Better Auth session token (same one already used as the Bearer
+    // header for every REST call in lib/api.ts). The page needs this
+    // separately from mobileToken to exchange it for a signed
+    // participantToken via POST /api/room/participant-token (see
+    // app/meet/[key]/page.tsx) — that route authenticates via
+    // getSessionFromRequest, which only understands a real Better Auth
+    // session/bearer token, not an RTK token. Omitted if we somehow don't
+    // have one; the exchange effect on the page side is non-blocking, so
+    // the meeting itself still loads, just without the in-meeting
+    // recording indicator/playback.
+    if (token) {
+      hashParams.set("sessionToken", token);
+    }
+    // The stable server-minted participantId returned by our own
+    // /api/mobile/meetings/[meetingId]/join (and status poll) call above —
+    // set into `participantId` state by applyJoinResult. The web page's
+    // participant-token exchange effect (app/meet/[key]/page.tsx) requires
+    // this alongside sessionToken: it's the room-store key the in-memory
+    // room's `participants`/live-presence check is keyed by, and without it
+    // that effect never fires, so the WebView never obtains a
+    // participantToken and in-meeting recording status/playback stays
+    // blocked. sessionToken alone is not enough.
+    if (participantId) {
+      hashParams.set("participantId", participantId);
+    }
 
     return `${BASE_URL}/meet/${encodeURIComponent(meetingId)}#${hashParams.toString()}`;
-  }, [groupId, meetingId, participantName, role, roomToken]);
+  }, [groupId, meetingId, participantId, participantName, role, roomToken, token]);
 
   // The web meeting UI navigates to /lobby when the user leaves (the in-meeting
   // "Leave" control), when the meeting ends, or when they're kicked. In the

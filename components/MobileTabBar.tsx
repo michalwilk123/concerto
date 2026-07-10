@@ -1,6 +1,6 @@
 "use client";
 
-import { Files, MessageSquare, UserCheck, Users, Video } from "lucide-react";
+import { Files, MessageSquare, Mic, UserCheck, Users, Video } from "lucide-react";
 import { ButtonGroup, type ButtonGroupItem } from "@/components/ui/button-group";
 import { useTranslation } from "@/hooks/useTranslation";
 import type { SidebarTab } from "@/types/sidebar";
@@ -24,7 +24,13 @@ export default function MobileTabBar({
     { id: "video", label: t("sidebar.video"), icon: <Video size={18} />, layout: "stacked" },
     { id: "chat", label: t("sidebar.chat"), icon: <MessageSquare size={18} />, layout: "stacked" },
     { id: "files", label: t("sidebar.files"), icon: <Files size={18} />, layout: "stacked" },
-    { id: "participants", label: t("sidebar.participants"), icon: <Users size={18} />, layout: "stacked" },
+    {
+      id: "participants",
+      label: t("sidebar.participants"),
+      icon: <Users size={18} />,
+      layout: "stacked",
+    },
+    { id: "audio", label: t("sidebar.audio"), icon: <Mic size={18} />, layout: "stacked" },
     ...(isTeacher
       ? [
           {

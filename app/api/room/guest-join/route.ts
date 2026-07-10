@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm";
+import { nanoid } from "nanoid";
 import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { meeting } from "@/db/schema";
@@ -7,6 +8,8 @@ import {
   ensureRealtimeKitMeetingForGate,
   getOrRestoreRoom,
 } from "@/lib/api-helpers";
+import { getSessionOrNull } from "@/lib/auth-helpers";
+import { createParticipantToken } from "@/lib/participant-token.mjs";
 import { rooms } from "@/lib/room-store";
 import type { AccessPolicy, EntryPolicy } from "@/lib/services/meeting-gates";
 import { meetingRoomService } from "@/lib/services/meeting-room";
@@ -14,6 +17,7 @@ import { meetingRoomService } from "@/lib/services/meeting-room";
 export async function POST(request: NextRequest) {
   const body = await request.json();
   const { meetingId, participantName } = body;
+  const participantId = nanoid();
 
   if (!meetingId || !participantName) {
     return NextResponse.json(
@@ -25,6 +29,16 @@ export async function POST(request: NextRequest) {
   const roomOrError = await getOrRestoreRoom(meetingId);
   if (roomOrError instanceof NextResponse) return roomOrError;
   const room = roomOrError;
+
+  // This route is meant for sessionless guests — app/meet/[key]/page.tsx now
+  // routes any signed-in user through the authenticated /api/room/join flow
+  // instead. But if a signed-in session is ever presented here anyway (e.g. a
+  // stale client, a future caller), bind the waiting-room entry/approval to
+  // that userId rather than leaving it unbound. An unbound (guest) approval
+  // can only ever be claimed by a sessionless poller (see
+  // canClaimApprovedToken in lib/room-store.ts), so without this a signed-in
+  // caller who lands here would be 403'd by /api/room/status forever.
+  const session = await getSessionOrNull();
 
   // Guests may only join 'link' meetings — everything else requires signing in.
   const [meetingRow] = await db.select().from(meeting).where(eq(meeting.id, meetingId)).limit(1);
@@ -71,8 +85,10 @@ export async function POST(request: NextRequest) {
     const joinResult = await meetingRoomService.joinMeeting({
       room: currentRoom,
       participantName,
+      participantId,
       meeting: policy,
       actor,
+      userId: session?.user.id,
       now,
       createParticipant: async () => {
         console.log(
@@ -82,6 +98,7 @@ export async function POST(request: NextRequest) {
           room: currentRoom,
           rtkMeetingId: currentRoom.rtkMeetingId!,
           participantName,
+          participantId,
           role,
         });
         return { token };
@@ -92,7 +109,7 @@ export async function POST(request: NextRequest) {
       console.log(
         `[room/guest-join] ${participantName} status=${joinResult.status} in meeting ${meetingId}`,
       );
-      return NextResponse.json({ status: joinResult.status });
+      return NextResponse.json({ status: joinResult.status, participantId });
     }
 
     if (joinResult.status === "waiting_for_start") {
@@ -102,6 +119,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         status: joinResult.status,
         scheduledStart: joinResult.scheduledStart.toISOString(),
+        participantId,
       });
     }
 
@@ -114,11 +132,22 @@ export async function POST(request: NextRequest) {
 
     console.log(`Guest ${participantName} joined meeting: ${meetingId} as ${role}`);
 
+    const participantToken = createParticipantToken({
+      meetingId,
+      participantId,
+      participantName,
+      role,
+      isGuest: !session,
+      ...(session ? { userId: session.user.id } : {}),
+    });
+
     return NextResponse.json({
       status: "joined",
       token: joinResult.token,
       role,
       groupId: currentRoom.groupId,
+      participantToken,
+      participantId,
     });
   } catch (err) {
     console.error("Failed to join meeting as guest:", err);

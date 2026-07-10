@@ -5,10 +5,10 @@ import { rooms } from "@/lib/room-store";
 
 export async function POST(request: NextRequest) {
   const body = await request.json();
-  const { meetingId, participantName } = body;
+  const { meetingId, participantId } = body;
 
-  if (!meetingId || !participantName) {
-    return NextResponse.json({ error: "meetingId and participantName required" }, { status: 400 });
+  if (!meetingId || !participantId) {
+    return NextResponse.json({ error: "meetingId and participantId required" }, { status: 400 });
   }
 
   const roomOrError = await getOrRestoreRoom(meetingId);
@@ -19,8 +19,9 @@ export async function POST(request: NextRequest) {
   const { error } = await requireGroupTeacher(currentRoom.groupId);
   if (error) return error;
 
-  currentRoom.waitingRoom.delete(participantName);
-  currentRoom.rejectedParticipants.add(participantName);
+  const participantName = currentRoom.waitingRoom.get(participantId)?.participantName ?? participantId;
+  currentRoom.waitingRoom.delete(participantId);
+  currentRoom.rejectedParticipants.add(participantId);
 
   console.log(`[waiting/reject] Rejected ${participantName} from meeting ${meetingId}`);
   return NextResponse.json({ success: true });

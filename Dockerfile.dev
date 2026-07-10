@@ -1,0 +1,10 @@
+# Dev-only image: same base as the prod runner's dependency install
+# (oven/bun:slim, Debian-based) plus ffmpeg/ffprobe for local testing of the
+# meeting-audio finalize pipeline (lib/services/recording-service.ts). The
+# actual app code is bind-mounted in by docker-compose.yml (see the `app`
+# service's `volumes:`), so this image only needs to exist to install a
+# system package `bun install`/npm can't provide.
+FROM oven/bun:slim
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+  && rm -rf /var/lib/apt/lists/*

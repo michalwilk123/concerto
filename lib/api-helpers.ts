@@ -277,20 +277,20 @@ export async function createRealtimeKitParticipant(params: {
   room: Room;
   rtkMeetingId: string;
   participantName: string;
+  participantId: string;
   role: Role;
 }): Promise<{ token: string; participantId: string }> {
-  const { room, rtkMeetingId, participantName, role } = params;
+  const { room, rtkMeetingId, participantName, participantId, role } = params;
   const preset = roleToPreset(role);
-  const customParticipantId = nanoid();
   const { id, token } = await addParticipant(
     rtkMeetingId,
     participantName,
     preset,
-    customParticipantId,
+    participantId,
   );
-  room.participants.set(participantName, { rtkId: id, customParticipantId, role });
+  room.participants.set(participantId, { rtkId: id, participantName, role });
   if (role === "teacher") {
-    room.connectedTeachers.add(participantName);
+    room.connectedTeachers.add(participantId);
   }
   return { token, participantId: id };
 }

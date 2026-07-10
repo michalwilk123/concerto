@@ -1,15 +1,15 @@
 "use client";
 
 import { ArrowLeft } from "lucide-react";
-import { useState, useCallback } from "react";
+import { useCallback, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
-import { Link } from "@/i18n/navigation";
 import { useTranslation } from "@/hooks/useTranslation";
+import { Link } from "@/i18n/navigation";
 import { type AdminUser, adminApi, groupsApi } from "@/lib/api-client";
 import type { Group } from "@/types/group";
 import { GroupsTable } from "./GroupsTable";
-import { UsersTable } from "./UsersTable";
+import { MonitoringTable } from "./MonitoringTable";
 import { CreateGroupModal } from "./modals/CreateGroupModal";
 import { CreateUserModal } from "./modals/CreateUserModal";
 import { DeleteConfirmModal } from "./modals/DeleteConfirmModal";
@@ -17,8 +17,9 @@ import { EditGroupModal } from "./modals/EditGroupModal";
 import { EditUserModal } from "./modals/EditUserModal";
 import { ManageMembersModal } from "./modals/ManageMembersModal";
 import { ResetPasswordModal } from "./modals/ResetPasswordModal";
+import { UsersTable } from "./UsersTable";
 
-type Tab = "users" | "groups";
+type Tab = "users" | "groups" | "monitoring";
 
 type ActiveModal =
   | null
@@ -94,6 +95,7 @@ export function ManagePanel() {
         items={[
           { id: "users", label: t("manage.tabUsers") },
           { id: "groups", label: t("manage.tabGroups") },
+          { id: "monitoring", label: t("manage.tabMonitoring") },
         ]}
         activeId={tab}
         onSelect={(id) => setTab(id as Tab)}
@@ -103,6 +105,7 @@ export function ManagePanel() {
       {/* Active table */}
       {tab === "users" && <UsersTable openModal={openModal} refreshKey={refreshKey} />}
       {tab === "groups" && <GroupsTable openModal={openModal} refreshKey={refreshKey} />}
+      {tab === "monitoring" && <MonitoringTable refreshKey={refreshKey} />}
 
       {/* Modals */}
       <EditUserModal

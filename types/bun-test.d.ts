@@ -7,4 +7,6 @@ declare module "bun:test" {
   export function test(name: string, fn: TestFn): void;
   export function beforeAll(fn: TestFn): void;
   export function afterAll(fn: TestFn): void;
+  export function beforeEach(fn: TestFn): void;
+  export function afterEach(fn: TestFn): void;
 }

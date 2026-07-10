@@ -2,14 +2,15 @@ import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { createParticipantToken, verifyParticipantToken } from "@/lib/participant-token.mjs";
 
 function readRoute(relativePath: string): string {
   return readFileSync(join(process.cwd(), relativePath), "utf-8");
 }
 
-test("file upload route requires group member (not teacher)", () => {
+test("file upload route uses the dedicated upload-access gate", () => {
   const src = readRoute("app/api/files/upload/route.ts");
-  assert.ok(src.includes("requireGroupMember"), "should use requireGroupMember");
+  assert.ok(src.includes("requireGroupUploadAccess"), "should use requireGroupUploadAccess");
   assert.ok(!src.includes("requireGroupTeacher"), "should not use requireGroupTeacher");
 });
 
@@ -112,6 +113,56 @@ test("event [id] route PATCH/DELETE require group teacher or admin based on the 
   }
 });
 
+test("audio list route requires group member (anonymous -> 401, non-member -> 403)", () => {
+  const src = readRoute("app/api/audio/route.ts");
+  // requireGroupMember internally 401s an anonymous caller and 403s a
+  // non-member before any row data is touched.
+  assert.ok(src.includes("requireGroupMember"), "should use requireGroupMember");
+  assert.ok(!src.includes("requireGroupTeacher"), "list should not require teacher access");
+});
+
+test("audio url route checks auth before the row lookup, then requires group membership", () => {
+  const src = readRoute("app/api/audio/[id]/url/route.ts");
+  assert.ok(src.includes("requireAuth"), "should call requireAuth so anonymous callers get 401");
+  assert.ok(
+    src.includes("requireGroupMember"),
+    "should require group membership (403 for non-members)",
+  );
+  assert.ok(!src.includes("requireGroupTeacher"), "url route should not require teacher access");
+
+  // Search call-sites (not the import statement, which lists every helper up
+  // front regardless of call order) to verify the actual runtime ordering.
+  const authIdx = src.indexOf("await requireAuth()");
+  const rowIdx = src.indexOf("await getAudioById(id)");
+  const memberIdx = src.indexOf("requireGroupMember(row.groupId");
+  assert.ok(
+    authIdx !== -1 && rowIdx !== -1 && memberIdx !== -1 && authIdx < rowIdx && rowIdx < memberIdx,
+    "auth must run before the row lookup (401 before 404), and the row lookup before the " +
+      "group-membership check (404 for a missing id before 403)",
+  );
+});
+
+test("audio delete route checks auth before the row lookup, then requires group teacher (not just member)", () => {
+  const src = readRoute("app/api/audio/[id]/route.ts");
+  assert.ok(src.includes("requireAuth"), "should call requireAuth so anonymous callers get 401");
+  assert.ok(
+    src.includes("requireGroupTeacher"),
+    "delete should require teacher access (403 for a student member)",
+  );
+  assert.ok(!src.includes("requireGroupMember"), "delete should not accept plain group membership");
+
+  // Search call-sites (not the import statement, which lists every helper up
+  // front regardless of call order) to verify the actual runtime ordering.
+  const authIdx = src.indexOf("await requireAuth()");
+  const rowIdx = src.indexOf("await getAudioById(id)");
+  const teacherIdx = src.indexOf("requireGroupTeacher(row.groupId");
+  assert.ok(
+    authIdx !== -1 && rowIdx !== -1 && teacherIdx !== -1 && authIdx < rowIdx && rowIdx < teacherIdx,
+    "auth must run before the row lookup (401 before 404), and the row lookup before the " +
+      "teacher check (404 for a missing id before 403)",
+  );
+});
+
 test("event [id] route GET requires group membership for group events and plain auth for general events", () => {
   const src = readRoute("app/api/events/[id]/route.ts");
   const getStart = src.indexOf("export async function GET");
@@ -126,4 +177,61 @@ test("event [id] route GET requires group membership for group events and plain 
     getSection.includes("requireAuth"),
     "GET should fall back to requireAuth for general (groupId null) events",
   );
+});
+
+test("participant-token route requires auth (cookie or Bearer) before minting", () => {
+  const src = readRoute("app/api/room/participant-token/route.ts");
+  assert.ok(
+    src.includes("getSessionFromRequest"),
+    "should resolve auth from the request so a Bearer session token works (mobile WebView, no cookie)",
+  );
+  assert.ok(
+    src.includes("requireAuth(rawSession)"),
+    "should reject an unauthenticated caller (no cookie, no valid Bearer token) with 401",
+  );
+  assert.ok(
+    src.includes("requireGroupMember"),
+    "non-'link' meetings should require group membership before minting a token",
+  );
+  assert.ok(
+    src.includes("createParticipantToken"),
+    "should mint the token via lib/participant-token.mjs, not hand-roll one",
+  );
+
+  // Auth must run before the mint — the meeting lookup and membership check
+  // happen strictly between them.
+  const authIdx = src.indexOf("requireAuth(rawSession)");
+  const meetingLookupIdx = src.indexOf(".from(meeting)");
+  const mintIdx = src.indexOf("createParticipantToken({");
+  assert.ok(
+    authIdx !== -1 && meetingLookupIdx !== -1 && mintIdx !== -1,
+    "auth check, meeting lookup, and mint call should all be present",
+  );
+  assert.ok(
+    authIdx < meetingLookupIdx && meetingLookupIdx < mintIdx,
+    "auth must be checked, then the meeting looked up, before a token is ever minted",
+  );
+});
+
+test("participant-token route mints a token that round-trips as a non-guest, session-scoped credential", () => {
+  // Not a route-source assertion like the tests above — this exercises the
+  // exact createParticipantToken call shape the route uses (isGuest: false,
+  // userId set, role derived from group membership) against the real
+  // create/verify pair, so a change to the payload contract on either side
+  // fails a test instead of only surfacing at runtime in the meeting.
+  const token = createParticipantToken({
+    meetingId: "meet-participant-token-route",
+    participantId: "participant-mobile-user",
+    participantName: "Mobile User",
+    role: "teacher",
+    isGuest: false,
+    userId: "user-mobile-1",
+  });
+
+  const payload = verifyParticipantToken(token);
+  assert.ok(payload, "minted token should verify");
+  assert.equal(payload.meetingId, "meet-participant-token-route");
+  assert.equal(payload.isGuest, false);
+  assert.equal(payload.userId, "user-mobile-1");
+  assert.equal(payload.role, "teacher");
 });

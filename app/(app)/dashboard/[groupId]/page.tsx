@@ -4,6 +4,7 @@ import { Files, Film, Menu, MessageSquare, PanelRightOpen } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useParams, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AudioRecordingsPanel } from "@/components/audio/AudioRecordingsPanel";
 import { ChatProvider } from "@/components/chat/ChatProvider";
 import { MeetChatPanel } from "@/components/chat/MeetChatPanel";
 import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
@@ -264,9 +265,11 @@ export default function DashboardGroupPage() {
                 ? t("common.navigation.meetings")
                 : activeTab === "calendar"
                   ? t("calendar.navLabel")
-                  : activeTab === "translations"
-                    ? t("common.navigation.translations")
-                    : t("common.navigation.repertoires")}
+                  : activeTab === "audio"
+                    ? t("common.navigation.audio")
+                    : activeTab === "translations"
+                      ? t("common.navigation.translations")
+                      : t("common.navigation.repertoires")}
             </span>
           </div>
         )}
@@ -278,6 +281,12 @@ export default function DashboardGroupPage() {
           <div style={{ flex: 1, overflow: "auto", padding: isMobile ? 12 : 24 }}>
             <div style={{ maxWidth: 1200, margin: "0 auto" }}>
               <CalendarPanel groupId={groupId} isPrivileged={isPrivileged} isAdmin={isAdmin} />
+            </div>
+          </div>
+        ) : activeTab === "audio" ? (
+          <div style={{ flex: 1, overflow: "auto", padding: isMobile ? 12 : 24 }}>
+            <div style={{ maxWidth: 1200, margin: "0 auto" }}>
+              <AudioRecordingsPanel groupId={groupId} isPrivileged={isPrivileged} />
             </div>
           </div>
         ) : activeTab === "meetings" ? (

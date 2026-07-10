@@ -20,6 +20,7 @@ export async function GET(request: NextRequest) {
   if (error) return error;
 
   const waiting = Array.from(currentRoom.waitingRoom.values()).map((entry) => ({
+    participantId: entry.participantId,
     participantName: entry.participantName,
     joinedAt: entry.joinedAt,
   }));

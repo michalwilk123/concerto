@@ -13,14 +13,14 @@ export async function POST(
 ) {
   const { meetingId } = await params;
   const body = await request.json();
-  const { participantName } = body;
+  const { participantId } = body;
 
-  if (!participantName) {
-    return NextResponse.json({ error: "participantName is required" }, { status: 400 });
+  if (!participantId) {
+    return NextResponse.json({ error: "participantId is required" }, { status: 400 });
   }
 
   const rawSession = await getSessionFromRequest(request);
-  const { error: authError } = await requireAuth(rawSession);
+  const { error: authError, session } = await requireAuth(rawSession);
   if (authError) return authError;
 
   const roomOrError = await getOrRestoreRoom(meetingId);
@@ -29,14 +29,17 @@ export async function POST(
   const currentRoom = rooms.get(meetingId) ?? roomOrError;
 
   // Rejected
-  if (currentRoom.rejectedParticipants.has(participantName)) {
+  if (currentRoom.rejectedParticipants.has(participantId)) {
     return NextResponse.json({ status: "rejected" });
   }
 
   // Approved — consume token
-  const approvedData = currentRoom.approvedTokens.get(participantName);
+  const approvedData = currentRoom.approvedTokens.get(participantId);
   if (approvedData) {
-    currentRoom.approvedTokens.delete(participantName);
+    if (!approvedData.userId || approvedData.userId !== session?.user.id) {
+      return NextResponse.json({ error: "Not authorized for this approval" }, { status: 403 });
+    }
+    currentRoom.approvedTokens.delete(participantId);
     return NextResponse.json({
       status: "approved",
       token: approvedData.token,
@@ -46,7 +49,7 @@ export async function POST(
   }
 
   // Still in waiting room
-  if (currentRoom.waitingRoom.has(participantName)) {
+  if (currentRoom.waitingRoom.has(participantId)) {
     return NextResponse.json({ status: "waiting_for_approval" });
   }
 

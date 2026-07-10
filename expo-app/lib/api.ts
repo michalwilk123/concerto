@@ -1,5 +1,6 @@
 import { BASE_URL, resolveApiUrl } from "@/lib/base-url";
 import type {
+  AudioRecording,
   CalendarOccurrence,
   ChatMessage,
   FileWithUrl,
@@ -93,10 +94,10 @@ export const meetingsApi = {
       method: "POST",
       body: JSON.stringify({ participantName }),
     }),
-  pollStatus: (meetingId: string, participantName: string) =>
+  pollStatus: (meetingId: string, participantId: string) =>
     apiFetch<StatusPollResponse>(`/api/mobile/meetings/${meetingId}/status`, {
       method: "POST",
-      body: JSON.stringify({ participantName }),
+      body: JSON.stringify({ participantId }),
     }),
   chatHistory: (meetingId: string) =>
     apiFetch<ChatMessage[]>(`/api/mobile/meetings/${meetingId}/chat`),
@@ -116,6 +117,22 @@ export const meetingsApi = {
       (files) => files.map((file) => ({ ...file, url: resolveApiUrl(file.url) })),
     );
   },
+};
+
+export const audioApi = {
+  /** GET /api/audio?groupId= — a group's recordings, newest-first server-side
+   *  (the audio screen re-sorts defensively; see app/api/audio/route.ts). */
+  list: (groupId: string) =>
+    apiFetch<{ recordings: AudioRecording[] }>(`/api/audio?groupId=${groupId}`).then(
+      (r) => r.recordings,
+    ),
+  /** GET /api/audio/<id>/url — short-lived presigned R2 GET URL (no auth
+   *  header needed to fetch the URL itself once issued). `download` adds the
+   *  content-disposition variant. */
+  getUrl: (id: string, download = false) =>
+    apiFetch<{ url: string; expiresAt: string }>(
+      `/api/audio/${encodeURIComponent(id)}/url${download ? "?download=1" : ""}`,
+    ),
 };
 
 export const calendarApi = {

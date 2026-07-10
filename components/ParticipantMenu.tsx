@@ -1,7 +1,8 @@
 "use client";
 
+import { useRealtimeKitMeeting, useRealtimeKitSelector } from "@cloudflare/realtimekit-react";
 import { Shield, ShieldOff } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { useTranslation } from "@/hooks/useTranslation";
@@ -17,14 +18,39 @@ interface ParticipantMenuProps {
 }
 
 export default function ParticipantMenu({ participants }: ParticipantMenuProps) {
-  const { meetingId, participantName, role } = useRoomStore();
+  const { meetingId, role } = useRoomStore();
   const { t } = useTranslation();
   const [selectedParticipant, setSelectedParticipant] = useState<string | null>(null);
   const [showMenu, setShowMenu] = useState(false);
-  const [kickTarget, setKickTarget] = useState<string | null>(null);
+  const [kickTarget, setKickTarget] = useState<{ id: string; name: string } | null>(null);
   const [requiresApproval, setRequiresApproval] = useState(false);
   const [togglingApproval, setTogglingApproval] = useState(false);
   const toast = useToast();
+
+  // `participants` (RoomParticipant[], built by VideoRoom) only carries RTK's
+  // own per-connection peer id in `.id` — unique per session, but not the
+  // stable server-minted `participantId` the room-store now keys everything
+  // by (see lib/room-store.ts). RTK mirrors that same id back to the client
+  // as `customParticipantId` on both `meeting.self` and every joined
+  // Participant (set at creation via lib/realtimekit.ts's addParticipant ->
+  // custom_participant_id — see lib/api-helpers.ts's createRealtimeKitParticipant).
+  // Read it directly here (ParticipantMenu renders inside VideoRoom's
+  // RealtimeKitProvider) rather than keying self/menu-target off displayName,
+  // which collides when two participants share a name.
+  const { meeting } = useRealtimeKitMeeting();
+  const selfCustomParticipantId = useRealtimeKitSelector((m) => m.self.customParticipantId);
+  const joinedParticipants = useRealtimeKitSelector((m) => m.participants.joined.toArray());
+  const selfId = selfCustomParticipantId || meeting.self.id;
+  const stableIdByRtkId = useMemo(() => {
+    const map = new Map<string, string>();
+    map.set(meeting.self.id, selfId);
+    for (const p of joinedParticipants) {
+      map.set(p.id, p.customParticipantId || p.id);
+    }
+    return map;
+  }, [meeting.self.id, selfId, joinedParticipants]);
+  const stableId = (participant: RoomParticipant) =>
+    stableIdByRtkId.get(participant.id) ?? participant.id;
 
   const isTeacherRole = isTeacher(role);
 
@@ -47,10 +73,10 @@ export default function ParticipantMenu({ participants }: ParticipantMenuProps) 
     }
   };
 
-  const handleKick = async (targetName: string) => {
+  const handleKick = async (targetId: string, targetName: string) => {
     setKickTarget(null);
     try {
-      await roomApi.kick({ meetingId, targetIdentity: targetName });
+      await roomApi.kick({ meetingId, targetIdentity: targetId });
       toast.success(t("participants.kickedSuccess", { name: targetName }));
       setShowMenu(false);
       setSelectedParticipant(null);
@@ -63,12 +89,12 @@ export default function ParticipantMenu({ participants }: ParticipantMenuProps) 
     return presetToRole(participant.presetName);
   };
 
-  const toggleMenu = (name: string) => {
-    if (selectedParticipant === name && showMenu) {
+  const toggleMenu = (id: string) => {
+    if (selectedParticipant === id && showMenu) {
       setShowMenu(false);
       setSelectedParticipant(null);
     } else {
-      setSelectedParticipant(name);
+      setSelectedParticipant(id);
       setShowMenu(true);
     }
   };
@@ -132,13 +158,14 @@ export default function ParticipantMenu({ participants }: ParticipantMenuProps) 
         {participants.map((participant) => {
           const participantRole = getParticipantRole(participant);
           const badge = getRoleBadge(participantRole);
-          const isSelf = participant.name === participantName;
-          const isSelected = selectedParticipant === participant.name && showMenu;
+          const participantStableId = stableId(participant);
+          const isSelf = participantStableId === selfId;
+          const isSelected = selectedParticipant === participantStableId && showMenu;
 
           return (
             <div key={participant.id}>
               <button
-                onClick={() => !isSelf && isTeacherRole && toggleMenu(participant.name)}
+                onClick={() => !isSelf && isTeacherRole && toggleMenu(participantStableId)}
                 style={{
                   width: "100%",
                   padding: "var(--space-sm) var(--space-md)",
@@ -184,7 +211,8 @@ export default function ParticipantMenu({ participants }: ParticipantMenuProps) 
                           id: "kick",
                           label: t("participants.kick"),
                           tone: "danger",
-                          onClick: () => setKickTarget(participant.name),
+                          onClick: () =>
+                            setKickTarget({ id: participantStableId, name: participant.name }),
                         },
                       ]}
                     />
@@ -199,11 +227,11 @@ export default function ParticipantMenu({ participants }: ParticipantMenuProps) 
       <ConfirmDialog
         open={!!kickTarget}
         title={t("participants.kickTitle")}
-        message={t("participants.kickMessage", { name: kickTarget ?? "" })}
+        message={t("participants.kickMessage", { name: kickTarget?.name ?? "" })}
         confirmLabel={t("participants.kick")}
         cancelLabel={t("participants.cancel")}
         variant="danger"
-        onConfirm={() => kickTarget && handleKick(kickTarget)}
+        onConfirm={() => kickTarget && handleKick(kickTarget.id, kickTarget.name)}
         onCancel={() => setKickTarget(null)}
       />
     </div>

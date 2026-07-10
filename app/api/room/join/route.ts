@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm";
+import { nanoid } from "nanoid";
 import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { meeting } from "@/db/schema";
@@ -11,6 +12,7 @@ import {
   requireMeetingAssignedAccess,
 } from "@/lib/api-helpers";
 import { requireAuth, requireGroupMember } from "@/lib/auth-helpers";
+import { createParticipantToken } from "@/lib/participant-token.mjs";
 import { rooms } from "@/lib/room-store";
 import type { AccessPolicy, EntryPolicy } from "@/lib/services/meeting-gates";
 import { meetingRoomService } from "@/lib/services/meeting-room";
@@ -18,6 +20,7 @@ import { meetingRoomService } from "@/lib/services/meeting-room";
 export async function POST(request: NextRequest) {
   const body = await request.json();
   const { meetingId, participantName } = body;
+  const participantId = nanoid();
 
   if (!meetingId || !participantName) {
     return NextResponse.json(
@@ -99,6 +102,7 @@ export async function POST(request: NextRequest) {
     const joinResult = await meetingRoomService.joinMeeting({
       room: currentRoom,
       participantName,
+      participantId,
       meeting: policy,
       actor,
       userId: session.user.id,
@@ -111,6 +115,7 @@ export async function POST(request: NextRequest) {
           room: currentRoom,
           rtkMeetingId: currentRoom.rtkMeetingId!,
           participantName,
+          participantId,
           role,
         });
         return { token };
@@ -121,7 +126,7 @@ export async function POST(request: NextRequest) {
       console.log(
         `[room/join] ${participantName} status=${joinResult.status} in meeting ${meetingId}`,
       );
-      return NextResponse.json({ status: joinResult.status });
+      return NextResponse.json({ status: joinResult.status, participantId });
     }
 
     if (joinResult.status === "waiting_for_start") {
@@ -131,6 +136,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         status: joinResult.status,
         scheduledStart: joinResult.scheduledStart.toISOString(),
+        participantId,
       });
     }
 
@@ -143,11 +149,22 @@ export async function POST(request: NextRequest) {
 
     console.log(`Participant ${participantName} joined meeting: ${meetingId} as ${role}`);
 
+    const participantToken = createParticipantToken({
+      meetingId,
+      participantId,
+      participantName,
+      role,
+      isGuest: false,
+      userId: session.user.id,
+    });
+
     return NextResponse.json({
       status: "joined",
       token: joinResult.token,
       role,
       groupId: currentRoom.groupId,
+      participantToken,
+      participantId,
     });
   } catch (err) {
     console.error("Failed to join meeting:", err);

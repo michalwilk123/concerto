@@ -1,4 +1,4 @@
-export type DashboardTab = "repertoires" | "calendar" | "meetings" | "translations";
+export type DashboardTab = "repertoires" | "calendar" | "meetings" | "audio" | "translations";
 
 const DEFAULT_TAB: DashboardTab = "repertoires";
 
@@ -11,6 +11,7 @@ const VALID_TABS: ReadonlySet<DashboardTab> = new Set([
   "repertoires",
   "calendar",
   "meetings",
+  "audio",
   "translations",
 ]);
 

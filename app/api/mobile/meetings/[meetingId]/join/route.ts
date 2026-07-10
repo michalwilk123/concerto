@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm";
+import { nanoid } from "nanoid";
 import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { meeting } from "@/db/schema";
@@ -23,6 +24,7 @@ export async function POST(
   const { meetingId } = await params;
   const body = await request.json();
   const { participantName } = body;
+  const participantId = nanoid();
 
   if (!participantName) {
     return NextResponse.json({ error: "participantName is required" }, { status: 400 });
@@ -100,6 +102,7 @@ export async function POST(
     const joinResult = await meetingRoomService.joinMeeting({
       room: currentRoom,
       participantName,
+      participantId,
       meeting: policy,
       actor,
       userId: session.user.id,
@@ -109,6 +112,7 @@ export async function POST(
           room: currentRoom,
           rtkMeetingId: currentRoom.rtkMeetingId!,
           participantName,
+          participantId,
           role,
         });
         return { token };
@@ -116,13 +120,14 @@ export async function POST(
     });
 
     if (joinResult.status === "waiting_for_host" || joinResult.status === "waiting_for_approval") {
-      return NextResponse.json({ status: joinResult.status });
+      return NextResponse.json({ status: joinResult.status, participantId });
     }
 
     if (joinResult.status === "waiting_for_start") {
       return NextResponse.json({
         status: joinResult.status,
         scheduledStart: joinResult.scheduledStart.toISOString(),
+        participantId,
       });
     }
 
@@ -138,6 +143,7 @@ export async function POST(
       token: joinResult.token,
       role,
       groupId: currentRoom.groupId,
+      participantId,
     });
   } catch (err) {
     console.error("[mobile/join] Failed to join meeting:", err);
