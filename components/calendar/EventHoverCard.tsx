@@ -72,9 +72,6 @@ export function EventHoverCard({ occurrence, locale, children }: EventHoverCardP
               <div style={{ fontWeight: 600, wordBreak: "break-word" }}>{occurrence.title}</div>
               <div style={{ color: "var(--text-secondary)" }}>{dateLine}</div>
               <div style={{ color: "var(--text-secondary)" }}>{timeLine}</div>
-              {occurrence.location && (
-                <div style={{ color: "var(--text-secondary)" }}>{occurrence.location}</div>
-              )}
               {occurrence.isRecurring && (
                 <div style={{ color: "var(--text-tertiary)", fontSize: "0.8rem" }}>
                   {t("calendar.hover.repeatsWeekly")}

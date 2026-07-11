@@ -81,6 +81,15 @@ export function weekdayCodeForDateInput(dateInput: string): WeekdayCode {
   return DOW_TO_WEEKDAY_CODE[new Date(y, (m || 1) - 1, d || 1).getDay()];
 }
 
+/** Numeric weekday (JS `Date#getDay()` convention: 0=Sunday..6=Saturday) for
+ *  a "YYYY-MM-DD" <input type="date"> value — the twin of
+ *  weekdayCodeForDateInput for consumers (react-day-picker's `disabled`
+ *  matcher) that want the numeric convention instead of the MO..SU code. */
+export function weekdayNumberForDateInput(dateInput: string): number {
+  const [y, m, d] = dateInput.split("-").map(Number);
+  return new Date(y, (m || 1) - 1, d || 1).getDay();
+}
+
 /** Full weekday name (e.g. "Wednesday") for a "YYYY-MM-DD" date-input value,
  *  in the browser's own locale — same convention as the rest of the calendar
  *  UI's date formatting (see EventDetailModal.tsx's formatDateRange). */

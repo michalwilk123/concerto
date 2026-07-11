@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { ButtonGroup, type ButtonGroupItem } from "@/components/ui/button-group";
+import { DatePickerField } from "@/components/ui/date-picker-field";
+import { DateTimePickerField } from "@/components/ui/date-time-picker-field";
 import { DurationPicker } from "@/components/ui/duration-picker";
 import { Field } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
@@ -29,9 +31,9 @@ import {
   buildSimpleWeeklyRRule,
   isSimpleWeeklyRecurrence,
   parseRRuleString,
-  snapToWeekdayOnOrAfter,
   weekdayCodeForDateInput,
   weekdayLongNameForDateInput,
+  weekdayNumberForDateInput,
 } from "./rrule-builder";
 import type { CalendarOccurrence, EditScope } from "./types";
 import {
@@ -84,12 +86,14 @@ const fieldLabelWithHelpStyle: React.CSSProperties = {
   gap: 6,
 };
 
-/** The simplified (Google-Meet-style) recurrence choice. "custom" is never
- *  user-selectable — it only ever appears as a prefilled value representing
- *  a legacy recurrence pattern (daily/monthly/multi-weekday/COUNT-based end)
- *  that the simplified UI can't express, and is preserved as-is (rrule
- *  omitted from the update payload) unless the user switches away to one of
- *  the two real options. */
+/** The simplified (Google-Meet-style) recurrence choice, driven by a single
+ *  "Repeats weekly on <weekday>" checkbox. "custom" is never user-selectable
+ *  — it only ever appears as a prefilled value representing a legacy
+ *  recurrence pattern (daily/monthly/multi-weekday/COUNT-based end) that the
+ *  simplified UI can't express. It renders the checkbox checked with a muted
+ *  "(custom repeat pattern kept)" note, and is preserved as-is (rrule
+ *  omitted from the update payload) unless the user unchecks it — which
+ *  always drops straight to "none" (rrule: null), never back to "custom". */
 type RecurrenceMode = "none" | "weekly" | "custom";
 
 interface EventFormModalProps {
@@ -100,8 +104,10 @@ interface EventFormModalProps {
   /** Ignored in create mode; defaults to "all" when editing a non-recurring event. */
   scope: EditScope;
   occurrence?: CalendarOccurrence | null;
-  /** Prefilled date/time for a day-click create (mode "create" only). */
-  prefill?: { date: string; time: string } | null;
+  /** Prefilled date/time for a day-click or weekday-header-click create
+   *  (mode "create" only). `initialRepeatsWeekly` pre-checks the "Repeats
+   *  weekly" box (used by the weekday-header click). */
+  prefill?: { date: string; time: string; initialRepeatsWeekly?: boolean } | null;
   onSaved: () => void;
 }
 
@@ -147,7 +153,7 @@ function EventFormContent({
   mode: "create" | "edit";
   scope: EditScope;
   occurrence: CalendarOccurrence | null;
-  prefill: { date: string; time: string } | null;
+  prefill: { date: string; time: string; initialRepeatsWeekly?: boolean } | null;
   onSaved: () => void;
 }) {
   const { t } = useTranslation();
@@ -186,7 +192,6 @@ function EventFormContent({
   const [title, setTitle] = useState(occurrence?.title ?? "");
   const [description, setDescription] = useState(occurrence?.description ?? "");
   const [descriptionExpanded, setDescriptionExpanded] = useState(Boolean(occurrence?.description));
-  const [location, setLocation] = useState(occurrence?.location ?? "");
   const [meetingId, setMeetingId] = useState<string | null>(occurrence?.meetingId ?? null);
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [meetingsLoading, setMeetingsLoading] = useState(false);
@@ -201,7 +206,9 @@ function EventFormContent({
   // with UNTIL) becomes "weekly" (+ lastDate); anything else (or a failed
   // fetch) becomes "custom" — see the RecurrenceMode comment above for how
   // "custom" is preserved on submit.
-  const [recurrenceMode, setRecurrenceMode] = useState<RecurrenceMode>("none");
+  const [recurrenceMode, setRecurrenceMode] = useState<RecurrenceMode>(
+    prefill?.initialRepeatsWeekly ? "weekly" : "none",
+  );
   const [lastDate, setLastDate] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -229,8 +236,10 @@ function EventFormContent({
           setLastDate(parsed.endMode === "until" ? parsed.until : null);
         } else {
           // Unknown pattern (fetch failed) — treated the same as a genuine
-          // legacy custom pattern: shown as "Custom (kept)" and preserved
-          // via the omit-on-submit mechanism unless the user switches away.
+          // legacy custom pattern: the Repeats checkbox renders checked with
+          // a muted "(custom repeat pattern kept)" note, and the rrule is
+          // preserved via the omit-on-submit mechanism unless the user
+          // unchecks it (which sends rrule: null and drops to "none").
           setRecurrenceMode("custom");
         }
       })
@@ -266,22 +275,17 @@ function EventFormContent({
 
   // "Last date" must always fall on the start date's own weekday — if the
   // start date's weekday changes (user edits it) while a last date is
-  // already set, re-snap it forward to the next matching weekday.
+  // already set and no longer matches, CLEAR it (force re-selection) rather
+  // than silently moving it to a different date. The DatePickerField itself
+  // enforces the weekday constraint declaratively (disabled matcher) — see
+  // calendar_datepicker_decision.md requirement #0 — so no snap-on-change
+  // handler is needed here any more.
   useEffect(() => {
     if (recurrenceMode !== "weekly" || !lastDate) return;
-    const weekday = weekdayCodeForDateInput(startDate);
-    if (weekdayCodeForDateInput(lastDate) !== weekday) {
-      setLastDate(snapToWeekdayOnOrAfter(lastDate, weekday, startDate));
+    if (weekdayCodeForDateInput(lastDate) !== weekdayCodeForDateInput(startDate)) {
+      setLastDate(null);
     }
   }, [startDate, recurrenceMode, lastDate]);
-
-  function handleLastDateChange(value: string) {
-    if (!value) {
-      setLastDate(null);
-      return;
-    }
-    setLastDate(snapToWeekdayOnOrAfter(value, weekdayCodeForDateInput(startDate), startDate));
-  }
 
   function buildStartAtIso(): string {
     const [sy, sm, sd] = startDate.split("-").map(Number);
@@ -305,7 +309,6 @@ function EventFormContent({
     setError(null);
     try {
       const start = buildStartAtIso();
-      const trimmedLocation = location.trim() || null;
       const trimmedDescription = description.trim() || null;
 
       if (mode === "create") {
@@ -319,7 +322,6 @@ function EventFormContent({
           color,
           timezone: browserTimezone,
           rrule: computeExplicitRRule(),
-          location: trimmedLocation,
           externalLink: null,
           meetingId,
         });
@@ -328,7 +330,6 @@ function EventFormContent({
           await calendarApi.update(occurrence.eventId, "this", occurrence.occurrenceStart, {
             title: title.trim(),
             description: trimmedDescription,
-            location: trimmedLocation,
             start,
             durationMinutes,
           });
@@ -340,7 +341,6 @@ function EventFormContent({
             {
               title: title.trim(),
               description: trimmedDescription,
-              location: trimmedLocation,
               start,
               durationMinutes,
               color,
@@ -436,83 +436,142 @@ function EventFormContent({
         </Field>
 
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-          <Field label={t("calendar.form.dateLabel")} required style={{ flex: 1, minWidth: 160 }}>
-            <TextInput
-              type="date"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              style={{ width: "100%" }}
+          <Field label={t("calendar.form.dateLabel")} required style={{ flex: 1, minWidth: 200 }}>
+            <DateTimePickerField
+              dateValue={startDate}
+              timeValue={startTime}
+              onChange={(d, tm) => {
+                setStartDate(d);
+                setStartTime(tm);
+              }}
             />
           </Field>
-          <Field
-            label={t("calendar.form.startTimeLabel")}
-            required
-            style={{ flex: 1, minWidth: 120 }}
-          >
-            <TextInput
-              type="time"
-              value={startTime}
-              onChange={(e) => setStartTime(e.target.value)}
-              style={{ width: "100%" }}
-            />
-          </Field>
-        </div>
-
-        <Field
-          label={
-            <span style={fieldLabelWithHelpStyle}>
-              {t("calendar.form.durationLabel")}
-              <HelpTip
-                label={t("calendar.form.durationHelpLabel")}
-                content={t("calendar.form.durationHelpContent")}
-              />
-            </span>
-          }
-        >
-          <DurationPicker
-            value={durationMinutes}
-            onChange={setDurationMinutes}
-            customLabel={t("duration.custom")}
-            ariaLabel={t("duration.ariaLabel")}
-            units={{ minute: t("duration.unitMinute"), hour: t("duration.unitHour") }}
-          />
-        </Field>
-
-        {showRecurrenceEditor && (
-          <Field
-            label={
-              <span style={fieldLabelWithHelpStyle}>
-                {t("calendar.form.repeatsLabel")}
-                <HelpTip
-                  label={t("calendar.form.repeatsHelpLabel")}
-                  content={t("calendar.form.repeatsHelpContent")}
-                />
-              </span>
-            }
-          >
+          <Field label={t("calendar.form.meetingLabel")} style={{ flex: 1, minWidth: 200 }}>
             <Select
-              value={recurrenceMode}
-              onValueChange={(v) => setRecurrenceMode(v as RecurrenceMode)}
+              value={meetingId ?? NO_MEETING_VALUE}
+              disabled={scopedFieldsDisabled || meetingsLoading}
+              onValueChange={(v) => setMeetingId(v === NO_MEETING_VALUE ? null : v)}
             >
               <SelectTrigger className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="none">{t("calendar.form.repeatsNone")}</SelectItem>
-                <SelectItem value="weekly">
-                  {t("calendar.form.repeatsWeeklyOn", {
-                    day: weekdayLongNameForDateInput(startDate),
-                  })}
-                </SelectItem>
-                {recurrenceMode === "custom" && (
-                  <SelectItem value="custom" disabled>
-                    {t("calendar.form.customRecurrenceKept")}
+                <SelectItem value={NO_MEETING_VALUE}>{t("calendar.form.meetingNone")}</SelectItem>
+                {meetings.map((m) => (
+                  <SelectItem key={m.id} value={m.id}>
+                    {m.name}
                   </SelectItem>
-                )}
+                ))}
               </SelectContent>
             </Select>
           </Field>
-        )}
+        </div>
+
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+          <Field
+            label={
+              <span style={fieldLabelWithHelpStyle}>
+                {t("calendar.form.durationLabel")}
+                <HelpTip
+                  label={t("calendar.form.durationHelpLabel")}
+                  content={t("calendar.form.durationHelpContent")}
+                />
+              </span>
+            }
+            style={{ flex: 1, minWidth: 140 }}
+          >
+            <DurationPicker
+              value={durationMinutes}
+              onChange={setDurationMinutes}
+              ariaLabel={t("duration.ariaLabel")}
+              units={{ minute: t("duration.unitMinute"), hour: t("duration.unitHour") }}
+            />
+          </Field>
+
+          {showRecurrenceEditor && (
+            <Field
+              label={
+                <span style={fieldLabelWithHelpStyle}>
+                  {t("calendar.form.repeatsLabel")}
+                  <HelpTip
+                    label={t("calendar.form.repeatsHelpLabel")}
+                    content={t("calendar.form.repeatsHelpContent")}
+                  />
+                </span>
+              }
+              style={{ flex: 1, minWidth: 160 }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 4,
+                  minHeight: 36,
+                  justifyContent: "center",
+                }}
+              >
+                <label
+                  htmlFor="calendar-event-repeats"
+                  style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}
+                >
+                  <input
+                    id="calendar-event-repeats"
+                    type="checkbox"
+                    checked={recurrenceMode !== "none"}
+                    onChange={(e) => setRecurrenceMode(e.target.checked ? "weekly" : "none")}
+                    style={{ width: 16, height: 16, cursor: "pointer", flexShrink: 0 }}
+                  />
+                  <Typography as="span" variant="bodySm" tone="secondary">
+                    {t("calendar.form.repeatsWeeklyOn", {
+                      day: weekdayLongNameForDateInput(startDate),
+                    })}
+                  </Typography>
+                </label>
+                {recurrenceMode === "custom" && (
+                  <Typography
+                    as="span"
+                    variant="caption"
+                    tone="tertiary"
+                    style={{ marginLeft: 24 }}
+                  >
+                    {t("calendar.form.customRecurrenceNote")}
+                  </Typography>
+                )}
+              </div>
+            </Field>
+          )}
+
+          <Field label={t("calendar.form.colorLabel")} style={{ flex: 1, minWidth: 140 }}>
+            <Select
+              value={color}
+              disabled={scopedFieldsDisabled}
+              onValueChange={(v) => setColor(v as EventColorKey)}
+            >
+              <SelectTrigger className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {EVENT_COLOR_KEYS.map((key) => (
+                  <SelectItem key={key} value={key}>
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                      <span
+                        aria-hidden
+                        style={{
+                          width: 10,
+                          height: 10,
+                          borderRadius: 999,
+                          background: EVENT_COLORS[key].bg,
+                          flexShrink: 0,
+                        }}
+                      />
+                      {t(`calendar.form.color.${key}`)}
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+        </div>
 
         {recurrenceMode === "weekly" && (
           <Field
@@ -528,49 +587,14 @@ function EventFormContent({
               </span>
             }
           >
-            <TextInput
-              type="date"
-              value={lastDate ?? ""}
-              onChange={(e) => handleLastDateChange(e.target.value)}
-              style={{ width: "100%" }}
+            <DatePickerField
+              value={lastDate}
+              onChange={setLastDate}
+              minDate={startDate}
+              allowedWeekday={weekdayNumberForDateInput(startDate)}
             />
           </Field>
         )}
-
-        <Field label={t("calendar.form.colorLabel")}>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            {EVENT_COLOR_KEYS.map((key) => (
-              <button
-                key={key}
-                type="button"
-                aria-label={t(`calendar.form.color.${key}`)}
-                aria-pressed={color === key}
-                disabled={scopedFieldsDisabled}
-                onClick={() => setColor(key)}
-                style={{
-                  width: 22,
-                  height: 22,
-                  borderRadius: 999,
-                  padding: 0,
-                  background: EVENT_COLORS[key].bg,
-                  border: color === key ? "2px solid var(--text-primary)" : "2px solid transparent",
-                  boxShadow: color === key ? "0 0 0 2px var(--bg-secondary)" : "none",
-                  cursor: scopedFieldsDisabled ? "not-allowed" : "pointer",
-                  opacity: scopedFieldsDisabled ? 0.5 : 1,
-                }}
-              />
-            ))}
-          </div>
-        </Field>
-
-        <Field label={t("calendar.form.locationLabel")}>
-          <TextInput
-            value={location}
-            onChange={(e) => setLocation(e.target.value)}
-            placeholder={t("calendar.form.locationPlaceholder")}
-            style={{ width: "100%" }}
-          />
-        </Field>
 
         {descriptionExpanded ? (
           <Field label={t("calendar.form.descriptionLabel")}>
@@ -589,26 +613,6 @@ function EventFormContent({
             {t("calendar.form.addDescription")}
           </button>
         )}
-
-        <Field label={t("calendar.form.meetingLabel")}>
-          <Select
-            value={meetingId ?? NO_MEETING_VALUE}
-            disabled={scopedFieldsDisabled || meetingsLoading}
-            onValueChange={(v) => setMeetingId(v === NO_MEETING_VALUE ? null : v)}
-          >
-            <SelectTrigger className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={NO_MEETING_VALUE}>{t("calendar.form.meetingNone")}</SelectItem>
-              {meetings.map((m) => (
-                <SelectItem key={m.id} value={m.id}>
-                  {m.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Field>
       </div>
 
       <div style={{ padding: "16px 24px 24px" }}>

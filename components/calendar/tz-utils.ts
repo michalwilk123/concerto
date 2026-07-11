@@ -84,6 +84,31 @@ export function partsToTimeInput(parts: ZonedParts): string {
   return `${pad2(parts.hour)}:${pad2(parts.minute)}`;
 }
 
+/**
+ * Converts a "YYYY-MM-DD" <input type="date"> value into a local `Date` at
+ * local midnight, for handing to react-day-picker's `selected`/`defaultMonth`
+ * props. Deliberately `new Date(y, m-1, d)` (reads back the intended calendar
+ * day regardless of the browser's local offset) rather than
+ * `new Date(dateInput)` (parses as UTC midnight, which can read back as the
+ * previous day in negative-UTC-offset zones) — the same convention already
+ * used by weekdayCodeForDateInput (components/calendar/rrule-builder.ts).
+ */
+export function dateInputToLocalDate(dateInput: string): Date {
+  const [y, m, d] = dateInput.split("-").map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
+}
+
+/**
+ * Inverse of dateInputToLocalDate: reads a `Date` produced by
+ * react-day-picker's `onSelect` back into a "YYYY-MM-DD" <input type="date">
+ * string, using its local y/m/d getters only (never `.toISOString()`, which
+ * would shift by a day near timezone edges since it re-reads the date as a
+ * UTC instant).
+ */
+export function localDateToDateInput(date: Date): string {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
 export function getBrowserTimeZone(): string {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";

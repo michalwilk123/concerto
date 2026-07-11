@@ -77,8 +77,6 @@ export function EventDetailModal({ occurrence, onClose }: EventDetailModalProps)
             {formatDurationMinutes(occurrence.durationMinutes)}
           </DetailRow>
 
-          {occurrence.location && <DetailRow label="Location">{occurrence.location}</DetailRow>}
-
           {occurrence.externalLink && (
             <DetailRow label="Link">
               <Typography variant="bodySm" style={styles.link} onPress={handleOpenLink}>

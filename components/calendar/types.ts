@@ -58,7 +58,11 @@ export interface CalendarEventRecord {
   updatedAt: string;
 }
 
-/** POST /api/events body (and the writable subset of PATCH). */
+/** POST /api/events body (and the writable subset of PATCH). The backend
+ *  still has a `location` column (see CalendarOccurrence/CalendarEventRecord
+ *  above) but the simplified form no longer displays or collects it, so it's
+ *  intentionally absent here — create/update requests simply omit the field
+ *  (the API treats a missing `location` as "leave/set null"). */
 export interface EventFormFields {
   title: string;
   description: string | null;
@@ -69,7 +73,6 @@ export interface EventFormFields {
   color: string;
   timezone: string;
   rrule: string | null;
-  location: string | null;
   externalLink: string | null;
   /** Optional linked internal meeting (backend validates same-group linkage). */
   meetingId: string | null;

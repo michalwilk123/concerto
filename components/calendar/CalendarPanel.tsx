@@ -28,8 +28,10 @@ interface FormState {
   mode: "create" | "edit";
   scope: EditScope;
   occurrence: CalendarOccurrence | null;
-  /** Prefilled date/time for a day-click create (mode "create" only, ignored otherwise). */
-  prefill: { date: string; time: string } | null;
+  /** Prefilled date/time for a day-click or weekday-header-click create
+   *  (mode "create" only, ignored otherwise). `initialRepeatsWeekly` is set
+   *  by the weekday-header click to pre-check the "Repeats weekly" box. */
+  prefill: { date: string; time: string; initialRepeatsWeekly?: boolean } | null;
 }
 
 interface ScopeDialogState {
@@ -117,6 +119,26 @@ export function CalendarPanel({ groupId, isPrivileged }: CalendarPanelProps) {
       ...DEFAULT_FORM_STATE,
       open: true,
       prefill: { date: day.toFormat("yyyy-MM-dd"), time: "12:00" },
+    });
+  };
+
+  // First date within the visible month that falls on `jsWeekday`
+  // (0=Sun..6=Sat) — same "luxon weekday -> JS Sun=0..Sat=6" conversion as
+  // getMonthGridDays above.
+  const firstWeekdayOfVisibleMonth = (jsWeekday: number): DateTime => {
+    const monthStart = visibleMonth.startOf("month");
+    const monthStartJsWeekday = monthStart.weekday % 7;
+    const diff = (jsWeekday - monthStartJsWeekday + 7) % 7;
+    return monthStart.plus({ days: diff });
+  };
+
+  const openCreateFromWeekdayHeader = (jsWeekday: number) => {
+    if (!isPrivileged) return;
+    const day = firstWeekdayOfVisibleMonth(jsWeekday);
+    setFormState({
+      ...DEFAULT_FORM_STATE,
+      open: true,
+      prefill: { date: day.toFormat("yyyy-MM-dd"), time: "12:00", initialRepeatsWeekly: true },
     });
   };
 
@@ -245,6 +267,7 @@ export function CalendarPanel({ groupId, isPrivileged }: CalendarPanelProps) {
           locale={currentLanguage}
           firstDay={firstDay}
           onDayClick={openCreateFromDay}
+          onWeekdayHeaderClick={openCreateFromWeekdayHeader}
           onEventClick={setDetailOccurrence}
         />
       </div>

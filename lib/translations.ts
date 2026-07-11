@@ -160,12 +160,12 @@ export const defaultTranslations: Record<string, string> = {
   "calendar.help.label": "About the calendar",
   "calendar.help.content":
     "Hover an event for details, click it to open. Click an empty day to create an event. Colors are per-event.",
+  "calendar.weekdayHeaderCreate": "Create weekly event on {day}",
   "calendar.hover.repeatsWeekly": "Repeats weekly",
   "calendar.detail.date": "Date",
   "calendar.detail.duration": "Duration",
   "calendar.detail.recurrence": "Recurrence",
   "calendar.detail.repeatsWeekly": "Repeats weekly",
-  "calendar.detail.location": "Location",
   "calendar.detail.link": "Link",
   "calendar.detail.description": "Description",
   "calendar.detail.join": "Join meeting",
@@ -190,8 +190,7 @@ export const defaultTranslations: Record<string, string> = {
   "calendar.form.titlePlaceholder": "e.g. Rehearsal",
   "calendar.form.descriptionLabel": "Description",
   "calendar.form.addDescription": "Add description",
-  "calendar.form.dateLabel": "Date",
-  "calendar.form.startTimeLabel": "Start time",
+  "calendar.form.dateLabel": "Date & time",
   "calendar.form.durationLabel": "Duration",
   "calendar.form.durationHelpLabel": "About duration",
   "calendar.form.durationHelpContent":
@@ -200,9 +199,8 @@ export const defaultTranslations: Record<string, string> = {
   "calendar.form.repeatsHelpLabel": "About repeats",
   "calendar.form.repeatsHelpContent":
     "A weekly event repeats every week on the same weekday as its start date.",
-  "calendar.form.repeatsNone": "Does not repeat",
   "calendar.form.repeatsWeeklyOn": "Repeats weekly on {day}",
-  "calendar.form.customRecurrenceKept": "Custom recurrence (kept)",
+  "calendar.form.customRecurrenceNote": "(custom repeat pattern kept)",
   "calendar.form.lastDateLabel": "Last date",
   "calendar.form.lastDateHelpLabel": "About last date",
   "calendar.form.lastDateHelpContent":
@@ -216,12 +214,10 @@ export const defaultTranslations: Record<string, string> = {
   "calendar.form.color.amber": "Amber",
   "calendar.form.color.orange": "Orange",
   "calendar.form.color.rose": "Rose",
-  "calendar.form.locationLabel": "Location",
-  "calendar.form.locationPlaceholder": "e.g. Room 12",
   "calendar.form.meetingLabel": "Linked meeting",
   "calendar.form.meetingNone": "No linked meeting",
   "calendar.form.scopeNotice":
-    "Only the title, description, location, start time, and duration can be changed for a single occurrence.",
+    "Only the title, description, start time, and duration can be changed for a single occurrence.",
   "calendar.form.cancel": "Cancel",
   "calendar.form.save": "Save",
   "calendar.form.saving": "Saving...",
@@ -231,8 +227,12 @@ export const defaultTranslations: Record<string, string> = {
   // Duration picker (components/ui/duration-picker.tsx)
   "duration.unitMinute": "min",
   "duration.unitHour": "h",
-  "duration.custom": "Custom",
   "duration.ariaLabel": "Duration",
+
+  // Date/time picker (components/ui/date-picker-field.tsx, date-time-picker-field.tsx)
+  "datePicker.done": "Done",
+  "datePicker.placeholder": "Pick a date",
+  "datePicker.timeLabel": "Time",
 
   "meetings.editButton": "Edit",
   "meetings.editTitle": "Edit meeting",
@@ -684,6 +684,7 @@ const sectionLabels: Record<string, string> = {
   uploader: "Uploader",
   meetings: "Meetings",
   createMeeting: "Create Meeting",
+  datePicker: "Date Picker",
   recordings: "Recordings",
   audio: "Audio",
   room: "Room",

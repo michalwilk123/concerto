@@ -4,6 +4,7 @@ import { DateTime } from "luxon";
 import { useEffect, useMemo, useState } from "react";
 import { getBrowserTimeZone } from "@/components/calendar/tz-utils";
 import { ButtonGroup, type ButtonGroupItem } from "@/components/ui/button-group";
+import { DatePickerField } from "@/components/ui/date-picker-field";
 import { DurationPicker } from "@/components/ui/duration-picker";
 import { Field } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
@@ -635,11 +636,9 @@ function CreateMeetingModalContent({
                     label={t("createMeeting.scheduleDateLabel")}
                     style={{ flex: "1 1 140px", minWidth: 0 }}
                   >
-                    <TextInput
-                      type="date"
-                      value={scheduleDate}
-                      onChange={(e) => setScheduleDate(e.target.value)}
-                      style={{ width: "100%", fontSize: "0.82rem" }}
+                    <DatePickerField
+                      value={scheduleDate || null}
+                      onChange={(v) => setScheduleDate(v ?? "")}
                     />
                   </Field>
                   <Field
@@ -669,7 +668,6 @@ function CreateMeetingModalContent({
                     id="create-meeting-duration"
                     value={scheduleDurationMinutes}
                     onChange={setScheduleDurationMinutes}
-                    customLabel={t("duration.custom")}
                     ariaLabel={t("duration.ariaLabel")}
                     units={{ minute: t("duration.unitMinute"), hour: t("duration.unitHour") }}
                   />

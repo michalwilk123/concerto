@@ -1,7 +1,9 @@
 "use client";
 
 import { DateTime } from "luxon";
-import type { KeyboardEvent, MouseEvent } from "react";
+import type { ButtonHTMLAttributes, KeyboardEvent, MouseEvent } from "react";
+import { forwardRef } from "react";
+import { useTranslation } from "@/hooks/useTranslation";
 import { cn } from "@/lib/utils";
 import { formatOccurrenceTime, intlLocale } from "./calendar-locale";
 import { EventHoverCard } from "./EventHoverCard";
@@ -34,6 +36,16 @@ export function getMonthGridDays(visibleMonth: DateTime, firstDay: number): Date
 
 function weekdayShortNames(locale: string, firstDay: number): string[] {
   const formatter = new Intl.DateTimeFormat(intlLocale(locale), { weekday: "short" });
+  return Array.from({ length: 7 }, (_, i) =>
+    formatter.format(REFERENCE_SUNDAY.plus({ days: (firstDay + i) % 7 }).toJSDate()),
+  );
+}
+
+/** Full weekday names (e.g. "Tuesday"), same rotation order as
+ *  `weekdayShortNames` — used for the header cells' aria-label only, the
+ *  visible text stays the short form. */
+function weekdayLongNames(locale: string, firstDay: number): string[] {
+  const formatter = new Intl.DateTimeFormat(intlLocale(locale), { weekday: "long" });
   return Array.from({ length: 7 }, (_, i) =>
     formatter.format(REFERENCE_SUNDAY.plus({ days: (firstDay + i) % 7 }).toJSDate()),
   );
@@ -73,6 +85,8 @@ interface MonthGridProps {
   firstDay: number;
   /** Only ever called when `isPrivileged`. */
   onDayClick: (day: DateTime) => void;
+  /** Click on a weekday header cell. `jsWeekday` is 0=Sun..6=Sat. Only ever called when `isPrivileged`. */
+  onWeekdayHeaderClick: (jsWeekday: number) => void;
   onEventClick: (occurrence: CalendarOccurrence) => void;
 }
 
@@ -83,10 +97,13 @@ export function MonthGrid({
   locale,
   firstDay,
   onDayClick,
+  onWeekdayHeaderClick,
   onEventClick,
 }: MonthGridProps) {
+  const { t } = useTranslation();
   const days = getMonthGridDays(visibleMonth, firstDay);
   const weekdayNames = weekdayShortNames(locale, firstDay);
+  const weekdayFullNames = weekdayLongNames(locale, firstDay);
   const today = new Date();
   const todayKey = dayKey(today);
   const monthNumber = visibleMonth.month;
@@ -106,14 +123,32 @@ export function MonthGrid({
   return (
     <div className="overflow-hidden rounded-[var(--radius-md)] border border-[var(--border-subtle)]">
       <div className="grid grid-cols-7 gap-px bg-[var(--border-subtle)]">
-        {weekdayNames.map((name) => (
-          <div
-            key={name}
-            className="bg-[var(--bg-secondary)] px-2 py-1.5 text-center text-xs font-medium text-[var(--text-tertiary)]"
-          >
-            {name}
-          </div>
-        ))}
+        {weekdayNames.map((name, i) => {
+          const headerCellClass =
+            "bg-[var(--bg-secondary)] px-2 py-1.5 text-center text-xs font-medium text-[var(--text-tertiary)]";
+          if (!isPrivileged) {
+            return (
+              <div key={name} className={headerCellClass}>
+                {name}
+              </div>
+            );
+          }
+          const jsWeekday = (firstDay + i) % 7;
+          return (
+            <button
+              key={name}
+              type="button"
+              onClick={() => onWeekdayHeaderClick(jsWeekday)}
+              aria-label={t("calendar.weekdayHeaderCreate", { day: weekdayFullNames[i] })}
+              className={cn(
+                headerCellClass,
+                "w-full cursor-pointer outline-none hover:bg-[var(--bg-tertiary)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-purple)]",
+              )}
+            >
+              {name}
+            </button>
+          );
+        })}
       </div>
       <div className="grid auto-rows-[minmax(84px,auto)] grid-cols-7 gap-px bg-[var(--border-subtle)] md:auto-rows-[minmax(110px,auto)]">
         {days.map((day) => {
@@ -222,19 +257,30 @@ function DayCell({
   );
 }
 
-interface EventChipProps {
+interface EventChipProps
+  extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onClick" | "style"> {
   occurrence: CalendarOccurrence;
   locale: string;
   marginTop: number;
   onClick: (e: MouseEvent<HTMLButtonElement>) => void;
 }
 
-function EventChip({ occurrence, locale, marginTop, onClick }: EventChipProps) {
+// forwardRef + spread `...rest` so this survives being passed through
+// EventHoverCard's `HoverCardPrimitive.Trigger asChild`: Radix's Slot clones
+// this element with its own ref and pointer/focus handlers (onPointerEnter,
+// onPointerLeave, onFocus, onBlur) merged in — without forwarding both the
+// ref and the rest props to the real <button>, those handlers are silently
+// dropped and the hover card never opens.
+const EventChip = forwardRef<HTMLButtonElement, EventChipProps>(function EventChip(
+  { occurrence, locale, marginTop, onClick, ...rest },
+  ref,
+) {
   const color = resolveEventColor(occurrence.color);
   const time = formatOccurrenceTime(occurrence.start, locale);
 
   return (
     <button
+      ref={ref}
       type="button"
       onClick={onClick}
       aria-label={`${time} – ${occurrence.title}`}
@@ -246,8 +292,9 @@ function EventChip({ occurrence, locale, marginTop, onClick }: EventChipProps) {
         background: color.bg,
         color: color.text,
       }}
+      {...rest}
     >
       {time} {occurrence.title}
     </button>
   );
-}
+});

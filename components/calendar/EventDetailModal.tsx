@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarDays, Clock, ExternalLink, MapPin, Repeat, Video } from "lucide-react";
+import { CalendarDays, Clock, ExternalLink, Repeat, Video } from "lucide-react";
 import { ButtonGroup, type ButtonGroupItem } from "@/components/ui/button-group";
 import { formatDurationMinutes } from "@/components/ui/duration-picker";
 import { Modal } from "@/components/ui/modal";
@@ -110,12 +110,6 @@ export function EventDetailModal({
           {occurrence.isRecurring && (
             <DetailRow icon={<Repeat size={16} />} label={t("calendar.detail.recurrence")}>
               {t("calendar.detail.repeatsWeekly")}
-            </DetailRow>
-          )}
-
-          {occurrence.location && (
-            <DetailRow icon={<MapPin size={16} />} label={t("calendar.detail.location")}>
-              {occurrence.location}
             </DetailRow>
           )}
 
