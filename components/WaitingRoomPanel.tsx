@@ -19,14 +19,39 @@ export default function WaitingRoomPanel({
 }: WaitingRoomPanelProps) {
   const { t } = useTranslation();
   const [processing, setProcessing] = useState<Set<string>>(new Set());
+  const [notice, setNotice] = useState<string | null>(null);
 
   const handleApprove = async (participantId: string, participantName: string) => {
     setProcessing((prev) => new Set(prev).add(participantId));
     try {
-      await roomApi.approveParticipant({ meetingId, participantId });
+      // Typed `unknown` rather than relying on approveParticipant's declared
+      // return type: it returns void today but is being changed (in lockstep
+      // with the API route) to resolve the parsed `{status?: string}` body —
+      // this check works correctly either way.
+      const result: unknown = await roomApi.approveParticipant({ meetingId, participantId });
+      // The meeting may have ended between this participant joining the
+      // waiting room and this admit click — the server already deleted their
+      // waiting-room entry and reports it via this status instead of an
+      // error. Drop the row like a normal approval, but let the teacher know
+      // there's nothing to admit into instead of showing nothing.
+      if (
+        result &&
+        typeof result === "object" &&
+        "status" in result &&
+        (result as { status?: string }).status === "meeting_ended"
+      ) {
+        setNotice(t("waiting.meetingEnded"));
+      }
       onParticipantHandled(participantName);
     } catch (err) {
-      console.error("Failed to approve participant:", err);
+      // A 404 here means the participant's waiting-room entry is already gone
+      // (handled by another teacher, or the meeting ended) — nothing left to
+      // retry, so drop the row instead of leaving a stuck "Admit" button.
+      if (err instanceof Error && /not in waiting room/i.test(err.message)) {
+        onParticipantHandled(participantName);
+      } else {
+        console.error("Failed to approve participant:", err);
+      }
     } finally {
       setProcessing((prev) => {
         const next = new Set(prev);
@@ -90,6 +115,12 @@ export default function WaitingRoomPanel({
         )}
       </div>
 
+      {notice && (
+        <Typography as="p" variant="bodySm" tone="danger">
+          {notice}
+        </Typography>
+      )}
+
       {waiting.length === 0 ? (
         <Typography as="p" variant="bodySm" tone="tertiary">
           {t("waiting.noParticipants")}
@@ -120,14 +151,16 @@ export default function WaitingRoomPanel({
                     id: "admit",
                     label: t("waiting.admit"),
                     tone: "primary",
-                    onClick: () => handleApprove(participant.participantId, participant.participantName),
+                    onClick: () =>
+                      handleApprove(participant.participantId, participant.participantName),
                     loading: processing.has(participant.participantId),
                   },
                   {
                     id: "reject",
                     label: t("waiting.reject"),
                     tone: "danger",
-                    onClick: () => handleReject(participant.participantId, participant.participantName),
+                    onClick: () =>
+                      handleReject(participant.participantId, participant.participantName),
                     loading: processing.has(participant.participantId),
                   },
                 ]}

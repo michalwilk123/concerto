@@ -51,15 +51,18 @@ export function buildRRuleString(config: RecurrenceConfig): string | null {
 
 /**
  * True when `config` is exactly a weekly recurrence with at most one BYDAY
- * and no end condition (COUNT/UNTIL) — the only recurrence shape the
- * simplified, Google-Meet-style UI (EventFormModal) can produce. A stored
- * rrule that doesn't match this shape (daily/monthly, multiple BYDAY, or any
- * end condition) is legacy from the old, richer recurrence editor and is
- * surfaced in the UI as "Custom (kept)" instead of being force-fit into one
- * of the two simple options.
+ * and either no end condition or a plain UNTIL (COUNT is not supported) —
+ * the only recurrence shapes the simplified, Google-Meet-style UI
+ * (EventFormModal) can produce ("Repeats weekly" with an optional "Last
+ * date"). A stored rrule that doesn't match this shape (daily/monthly,
+ * multiple BYDAY, or a COUNT-based end) is legacy from the old, richer
+ * recurrence editor and is surfaced in the UI as "Custom (kept)" instead of
+ * being force-fit into one of the simple options.
  */
 export function isSimpleWeeklyRecurrence(config: RecurrenceConfig): boolean {
-  return config.freq === "weekly" && config.byDay.length <= 1 && config.endMode === "never";
+  if (config.freq !== "weekly" || config.byDay.length > 1) return false;
+  if (config.endMode === "never") return true;
+  return config.endMode === "until" && Boolean(config.until);
 }
 
 const DOW_TO_WEEKDAY_CODE: readonly WeekdayCode[] = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
@@ -87,10 +90,44 @@ export function weekdayLongNameForDateInput(dateInput: string): string {
 }
 
 /** Builds the bare RRULE string for the simplified "Repeats weekly" option —
- *  always weekly on the single weekday derived from the chosen start date,
- *  with no end condition. */
-export function buildSimpleWeeklyRRule(dateInput: string): string {
-  return `FREQ=WEEKLY;BYDAY=${weekdayCodeForDateInput(dateInput)}`;
+ *  always weekly on the single weekday derived from the chosen start date.
+ *  `untilDateInput` (a "YYYY-MM-DD" <input type="date"> value, the "Last
+ *  date" field) is optional — omitted/null means "repeats forever". */
+export function buildSimpleWeeklyRRule(dateInput: string, untilDateInput?: string | null): string {
+  const byDay = weekdayCodeForDateInput(dateInput);
+  if (!untilDateInput) return `FREQ=WEEKLY;BYDAY=${byDay}`;
+  // buildRRuleString always returns non-null for freq !== "none".
+  return buildRRuleString({
+    freq: "weekly",
+    byDay: [byDay],
+    endMode: "until",
+    count: null,
+    until: untilDateInput,
+  }) as string;
+}
+
+/**
+ * Snaps a "YYYY-MM-DD" date-input value forward to the next date (on or
+ * after `minDateInput`) that falls on `weekday` — used by the "Last date"
+ * recurrence-end picker, which must only ever land on the recurring event's
+ * own weekday and never before its start date. Returns the input unchanged
+ * when it already satisfies both constraints.
+ */
+export function snapToWeekdayOnOrAfter(
+  dateInput: string,
+  weekday: WeekdayCode,
+  minDateInput: string,
+): string {
+  const base = dateInput < minDateInput ? minDateInput : dateInput;
+  const [y, m, d] = base.split("-").map(Number);
+  const date = new Date(y, (m || 1) - 1, d || 1);
+  const targetDow = DOW_TO_WEEKDAY_CODE.indexOf(weekday);
+  const diff = (targetDow - date.getDay() + 7) % 7;
+  date.setDate(date.getDate() + diff);
+  const yy = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  const dd = String(date.getDate()).padStart(2, "0");
+  return `${yy}-${mm}-${dd}`;
 }
 
 /** Parses a stored bare RRULE string back into form-control state. */

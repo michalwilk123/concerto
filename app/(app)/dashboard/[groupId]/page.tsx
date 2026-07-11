@@ -27,8 +27,9 @@ import type { FolderDoc } from "@/types/files";
 
 type MeetingSidebarTab = "chat" | "files" | "recordings";
 
-// FullCalendar is a sizeable bundle — only load it when the calendar tab is
-// actually visited, not on every dashboard page load.
+// The calendar panel (month-grid rendering, rrule expansion, event forms, etc.)
+// is a sizeable bundle — only load it when the calendar tab is actually
+// visited, not on every dashboard page load.
 const CalendarPanel = dynamic(
   () => import("@/components/calendar/CalendarPanel").then((mod) => mod.CalendarPanel),
   {
@@ -280,7 +281,7 @@ export default function DashboardGroupPage() {
         ) : activeTab === "calendar" ? (
           <div style={{ flex: 1, overflow: "auto", padding: isMobile ? 12 : 24 }}>
             <div style={{ maxWidth: 1200, margin: "0 auto" }}>
-              <CalendarPanel groupId={groupId} isPrivileged={isPrivileged} isAdmin={isAdmin} />
+              <CalendarPanel groupId={groupId} isPrivileged={isPrivileged} />
             </div>
           </div>
         ) : activeTab === "audio" ? (

@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { meeting } from "@/db/schema";
 import {
   buildMeetingGateActor,
+  buildRoomTeardownOps,
   createRealtimeKitParticipant,
   determineRole,
   ensureRealtimeKitMeetingForGate,
@@ -14,7 +15,7 @@ import {
 import { requireAuth, requireGroupMember } from "@/lib/auth-helpers";
 import { createParticipantToken } from "@/lib/participant-token.mjs";
 import { rooms } from "@/lib/room-store";
-import type { AccessPolicy, EntryPolicy } from "@/lib/services/meeting-gates";
+import type { AccessPolicy } from "@/lib/services/meeting-gates";
 import { meetingRoomService } from "@/lib/services/meeting-room";
 
 export async function POST(request: NextRequest) {
@@ -71,9 +72,9 @@ export async function POST(request: NextRequest) {
   });
   const policy = {
     accessPolicy: meetingRow.accessPolicy as AccessPolicy,
-    entryPolicy: meetingRow.entryPolicy as EntryPolicy,
     requiresApproval: meetingRow.requiresApproval,
     scheduledStart: meetingRow.scheduledStart,
+    scheduledDurationMinutes: meetingRow.scheduledDurationMinutes,
   };
   const now = new Date();
 
@@ -100,6 +101,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const joinResult = await meetingRoomService.joinMeeting({
+      meetingId,
       room: currentRoom,
       participantName,
       participantId,
@@ -120,6 +122,7 @@ export async function POST(request: NextRequest) {
         });
         return { token };
       },
+      ...buildRoomTeardownOps(currentRoom),
     });
 
     if (joinResult.status === "waiting_for_host" || joinResult.status === "waiting_for_approval") {
@@ -136,8 +139,19 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         status: joinResult.status,
         scheduledStart: joinResult.scheduledStart.toISOString(),
+        opensAt: joinResult.opensAt.toISOString(),
         participantId,
       });
+    }
+
+    if (joinResult.status === "meeting_ended") {
+      console.log(
+        `[room/join] ${participantName} status=${joinResult.status} in meeting ${meetingId}`,
+      );
+      // 200 + status, matching the waiting_for_*/host_present pattern instead
+      // of a special-cased HTTP error — see F6: callers branch on `status`
+      // for every join outcome uniformly.
+      return NextResponse.json({ status: joinResult.status, participantId });
     }
 
     if (joinResult.status === "access_denied") {

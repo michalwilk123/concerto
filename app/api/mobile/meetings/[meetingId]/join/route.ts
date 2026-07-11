@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { meeting } from "@/db/schema";
 import {
   buildMeetingGateActor,
+  buildRoomTeardownOps,
   createRealtimeKitParticipant,
   determineRole,
   ensureRealtimeKitMeetingForGate,
@@ -13,7 +14,7 @@ import {
 } from "@/lib/api-helpers";
 import { requireAuth, requireGroupMember } from "@/lib/auth-helpers";
 import { rooms } from "@/lib/room-store";
-import type { AccessPolicy, EntryPolicy } from "@/lib/services/meeting-gates";
+import type { AccessPolicy } from "@/lib/services/meeting-gates";
 import { meetingRoomService } from "@/lib/services/meeting-room";
 import { getSessionFromRequest } from "../../../auth";
 
@@ -72,9 +73,9 @@ export async function POST(
   });
   const policy = {
     accessPolicy: meetingRow.accessPolicy as AccessPolicy,
-    entryPolicy: meetingRow.entryPolicy as EntryPolicy,
     requiresApproval: meetingRow.requiresApproval,
     scheduledStart: meetingRow.scheduledStart,
+    scheduledDurationMinutes: meetingRow.scheduledDurationMinutes,
   };
   const now = new Date();
 
@@ -100,6 +101,7 @@ export async function POST(
 
   try {
     const joinResult = await meetingRoomService.joinMeeting({
+      meetingId,
       room: currentRoom,
       participantName,
       participantId,
@@ -117,6 +119,7 @@ export async function POST(
         });
         return { token };
       },
+      ...buildRoomTeardownOps(currentRoom),
     });
 
     if (joinResult.status === "waiting_for_host" || joinResult.status === "waiting_for_approval") {
@@ -127,8 +130,14 @@ export async function POST(
       return NextResponse.json({
         status: joinResult.status,
         scheduledStart: joinResult.scheduledStart.toISOString(),
+        opensAt: joinResult.opensAt.toISOString(),
         participantId,
       });
+    }
+
+    if (joinResult.status === "meeting_ended") {
+      // 200 + status — see F6.
+      return NextResponse.json({ status: joinResult.status, participantId });
     }
 
     if (joinResult.status === "access_denied") {

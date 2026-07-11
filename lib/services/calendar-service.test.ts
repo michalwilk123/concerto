@@ -3,18 +3,23 @@ import assert from "node:assert/strict";
 import { eq } from "drizzle-orm";
 import { DateTime } from "luxon";
 import { db } from "@/db";
-import { calendarEvent, calendarEventException } from "@/db/schema";
+import { calendarEvent, calendarEventException, group as groupTable } from "@/db/schema";
 import {
   type CalendarEventExceptionRow,
   type CalendarEventRow,
   clampWindow,
   createEvent,
+  DEFAULT_EVENT_COLOR,
   deleteEventOccurrence,
+  EVENT_COLORS,
   expandEventOccurrences,
   getExpandedGroupEvents,
+  isValidDurationMinutes,
+  isValidEventColor,
+  MAX_DURATION_MINUTES,
   MAX_OCCURRENCES_PER_EVENT,
   MAX_WINDOW_MS,
-  normalizeAllDayRange,
+  MIN_DURATION_MINUTES,
   updateEventOccurrence,
 } from "./calendar-service";
 
@@ -22,20 +27,42 @@ function uniqueId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function makeEvent(overrides: Partial<CalendarEventRow> = {}): CalendarEventRow {
+// createEvent's calendarEvent.groupId is a real FK to `group` now (general
+// events are gone) — every DB-backed test needs a real group row to attach
+// to. One shared group, created once and reused/idempotent across runs.
+let testGroupIdPromise: Promise<string> | null = null;
+async function ensureTestGroup(): Promise<string> {
+  if (!testGroupIdPromise) {
+    testGroupIdPromise = (async () => {
+      const name = "calendar-service.test.ts fixture group";
+      const [existing] = await db
+        .select({ id: groupTable.id })
+        .from(groupTable)
+        .where(eq(groupTable.name, name))
+        .limit(1);
+      if (existing) return existing.id;
+      const id = uniqueId("test-group");
+      await db.insert(groupTable).values({ id, name }).onConflictDoNothing();
+      return id;
+    })();
+  }
+  return testGroupIdPromise;
+}
+
+function makeEvent(overrides: Partial<CalendarEventRow> & { groupId: string }): CalendarEventRow {
   const now = new Date();
   return {
     id: overrides.id ?? uniqueId("evt"),
-    groupId: overrides.groupId ?? null,
+    groupId: overrides.groupId,
     title: overrides.title ?? "Test Event",
     description: overrides.description ?? null,
     type: overrides.type ?? "other",
     location: overrides.location ?? null,
     externalLink: overrides.externalLink ?? null,
     meetingId: overrides.meetingId ?? null,
-    isAllDay: overrides.isAllDay ?? false,
     startAt: overrides.startAt ?? new Date("2026-01-01T10:00:00Z"),
-    endAt: overrides.endAt ?? new Date("2026-01-01T11:00:00Z"),
+    durationMinutes: overrides.durationMinutes ?? 60,
+    color: overrides.color ?? DEFAULT_EVENT_COLOR,
     timezone: overrides.timezone ?? "UTC",
     rrule: overrides.rrule ?? null,
     createdById: overrides.createdById ?? null,
@@ -55,7 +82,7 @@ function makeException(
     occurrenceStart,
     isCancelled: overrides.isCancelled ?? false,
     newStartAt: overrides.newStartAt ?? null,
-    newEndAt: overrides.newEndAt ?? null,
+    newDurationMinutes: overrides.newDurationMinutes ?? null,
     newTitle: overrides.newTitle ?? null,
     newDescription: overrides.newDescription ?? null,
     newLocation: overrides.newLocation ?? null,
@@ -63,12 +90,15 @@ function makeException(
   };
 }
 
+const FIXTURE_GROUP_ID = await ensureTestGroup();
+
 // ─── Pure expansion: basic frequencies ─────────────────────────────────────
 
 test("expandEventOccurrences: daily expansion", () => {
   const event = makeEvent({
+    groupId: FIXTURE_GROUP_ID,
     startAt: new Date("2026-01-01T10:00:00Z"),
-    endAt: new Date("2026-01-01T10:30:00Z"),
+    durationMinutes: 30,
     timezone: "UTC",
     rrule: "FREQ=DAILY",
   });
@@ -83,12 +113,17 @@ test("expandEventOccurrences: daily expansion", () => {
     occs.map((o) => o.start.toISOString().slice(0, 10)),
     ["2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04", "2026-01-05"],
   );
+  for (const occ of occs) {
+    assert.equal(occ.durationMinutes, 30);
+    assert.equal(occ.end.getTime() - occ.start.getTime(), 30 * 60_000);
+  }
 });
 
 test("expandEventOccurrences: weekly with BYDAY expansion", () => {
   const event = makeEvent({
+    groupId: FIXTURE_GROUP_ID,
     startAt: new Date("2026-01-01T10:00:00Z"), // any date; BYDAY normalizes
-    endAt: new Date("2026-01-01T11:00:00Z"),
+    durationMinutes: 60,
     timezone: "UTC",
     rrule: "FREQ=WEEKLY;BYDAY=MO,WE,FR",
   });
@@ -106,8 +141,9 @@ test("expandEventOccurrences: weekly with BYDAY expansion", () => {
 
 test("expandEventOccurrences: monthly expansion", () => {
   const event = makeEvent({
+    groupId: FIXTURE_GROUP_ID,
     startAt: new Date("2026-01-15T10:00:00Z"),
-    endAt: new Date("2026-01-15T11:00:00Z"),
+    durationMinutes: 60,
     timezone: "UTC",
     rrule: "FREQ=MONTHLY",
   });
@@ -125,8 +161,9 @@ test("expandEventOccurrences: monthly expansion", () => {
 
 test("expandEventOccurrences: COUNT limits total occurrences regardless of window", () => {
   const event = makeEvent({
+    groupId: FIXTURE_GROUP_ID,
     startAt: new Date("2026-01-01T10:00:00Z"),
-    endAt: new Date("2026-01-01T10:30:00Z"),
+    durationMinutes: 30,
     timezone: "UTC",
     rrule: "FREQ=DAILY;COUNT=3",
   });
@@ -139,12 +176,13 @@ test("expandEventOccurrences: COUNT limits total occurrences regardless of windo
   assert.equal(occs.length, 3);
 });
 
-test("expandEventOccurrences: UNTIL limits occurrences", () => {
+test("expandEventOccurrences: UNTIL limits occurrences (weekly, last-date)", () => {
   const event = makeEvent({
-    startAt: new Date("2026-01-01T10:00:00Z"),
-    endAt: new Date("2026-01-01T10:30:00Z"),
+    groupId: FIXTURE_GROUP_ID,
+    startAt: new Date("2026-01-07T10:00:00Z"), // a Wednesday
+    durationMinutes: 30,
     timezone: "UTC",
-    rrule: "FREQ=DAILY;UNTIL=20260104T100000",
+    rrule: "FREQ=WEEKLY;BYDAY=WE;UNTIL=20260128T100000",
   });
   const occs = expandEventOccurrences(
     event,
@@ -154,14 +192,15 @@ test("expandEventOccurrences: UNTIL limits occurrences", () => {
   );
   assert.deepEqual(
     occs.map((o) => o.start.toISOString().slice(0, 10)),
-    ["2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04"],
+    ["2026-01-07", "2026-01-14", "2026-01-21", "2026-01-28"],
   );
 });
 
 test("expandEventOccurrences: never-ending rule (no COUNT/UNTIL) stays bounded and finite", () => {
   const event = makeEvent({
+    groupId: FIXTURE_GROUP_ID,
     startAt: new Date("2020-01-01T10:00:00Z"),
-    endAt: new Date("2020-01-01T10:30:00Z"),
+    durationMinutes: 30,
     timezone: "UTC",
     rrule: "FREQ=DAILY",
   });
@@ -178,14 +217,12 @@ test("expandEventOccurrences: never-ending rule (no COUNT/UNTIL) stays bounded a
 
 test("DST: weekly WE 19:00 Europe/Warsaw stays at 19:00 local across spring-forward and fall-back 2026", () => {
   const event = makeEvent({
+    groupId: FIXTURE_GROUP_ID,
     startAt: DateTime.fromObject(
       { year: 2026, month: 1, day: 1, hour: 19 },
       { zone: "Europe/Warsaw" },
     ).toJSDate(),
-    endAt: DateTime.fromObject(
-      { year: 2026, month: 1, day: 1, hour: 20 },
-      { zone: "Europe/Warsaw" },
-    ).toJSDate(),
+    durationMinutes: 60,
     timezone: "Europe/Warsaw",
     rrule: "FREQ=WEEKLY;BYDAY=WE",
   });
@@ -197,8 +234,10 @@ test("DST: weekly WE 19:00 Europe/Warsaw stays at 19:00 local across spring-forw
   );
   assert.ok(occs.length > 40);
 
-  // Invariant: every single occurrence is 19:00 in Europe/Warsaw, regardless
-  // of which side of a DST transition it falls on.
+  // Invariant: every single occurrence's START is 19:00 in Europe/Warsaw,
+  // regardless of which side of a DST transition it falls on. The derived
+  // `end` is elapsed time (start + durationMinutes of real ms), which we
+  // check separately below.
   for (const occ of occs) {
     const warsawTime = DateTime.fromJSDate(occ.start, { zone: "utc" }).setZone("Europe/Warsaw");
     assert.equal(
@@ -207,6 +246,8 @@ test("DST: weekly WE 19:00 Europe/Warsaw stays at 19:00 local across spring-forw
       `occurrence ${occ.start.toISOString()} must be 19:00 in Warsaw`,
     );
     assert.equal(warsawTime.minute, 0);
+    // `end` is always exactly durationMinutes of elapsed real time after `start`.
+    assert.equal(occ.end.getTime() - occ.start.getTime(), 60 * 60_000);
   }
 
   const springForward = new Date("2026-03-29T00:00:00Z");
@@ -244,12 +285,42 @@ test("DST: weekly WE 19:00 Europe/Warsaw stays at 19:00 local across spring-forw
   }
 });
 
+test("DST note: `end` is elapsed real time, not a wall-clock-preserving anchor, across a fall-back transition", () => {
+  // Europe/Warsaw falls back 1h at 2026-10-25 03:00 local (CEST->CET). An
+  // occurrence starting at 02:30 CEST (still before the fold) with a 90-min
+  // duration elapses 90 REAL minutes — landing at 03:00 CET wall-clock (the
+  // "second" 02:30-03:00 hour is skipped in elapsed-time terms), not at some
+  // wall-clock-preserving 04:00.
+  const startWarsaw = DateTime.fromObject(
+    { year: 2026, month: 10, day: 25, hour: 2, minute: 30 },
+    { zone: "Europe/Warsaw" },
+  );
+  assert.ok(startWarsaw.isValid);
+  const event = makeEvent({
+    groupId: FIXTURE_GROUP_ID,
+    startAt: startWarsaw.toJSDate(),
+    durationMinutes: 90,
+    timezone: "Europe/Warsaw",
+    rrule: null,
+  });
+  const occs = expandEventOccurrences(
+    event,
+    [],
+    new Date("2026-10-24T00:00:00Z"),
+    new Date("2026-10-26T00:00:00Z"),
+  );
+  assert.equal(occs.length, 1);
+  const occ = occs[0];
+  assert.equal(occ.end.getTime() - occ.start.getTime(), 90 * 60_000, "end is elapsed real time");
+});
+
 // ─── Exceptions ─────────────────────────────────────────────────────────────
 
 test("expandEventOccurrences: cancelled exception removes the occurrence", () => {
   const event = makeEvent({
+    groupId: FIXTURE_GROUP_ID,
     startAt: new Date("2026-01-01T10:00:00Z"),
-    endAt: new Date("2026-01-01T10:30:00Z"),
+    durationMinutes: 30,
     timezone: "UTC",
     rrule: "FREQ=DAILY;COUNT=5",
   });
@@ -265,18 +336,18 @@ test("expandEventOccurrences: cancelled exception removes the occurrence", () =>
   assert.ok(!occs.some((o) => o.start.getTime() === cancelledStart.getTime()));
 });
 
-test("expandEventOccurrences: moved exception overrides start/end", () => {
+test("expandEventOccurrences: moved exception overrides start AND duration (newDurationMinutes)", () => {
   const event = makeEvent({
+    groupId: FIXTURE_GROUP_ID,
     startAt: new Date("2026-01-01T10:00:00Z"),
-    endAt: new Date("2026-01-01T10:30:00Z"),
+    durationMinutes: 30,
     timezone: "UTC",
     rrule: "FREQ=DAILY;COUNT=5",
   });
   const originalStart = new Date("2026-01-03T10:00:00Z");
   const movedStart = new Date("2026-01-03T15:00:00Z");
-  const movedEnd = new Date("2026-01-03T16:00:00Z");
   const exceptions = [
-    makeException(event.id, originalStart, { newStartAt: movedStart, newEndAt: movedEnd }),
+    makeException(event.id, originalStart, { newStartAt: movedStart, newDurationMinutes: 120 }),
   ];
   const occs = expandEventOccurrences(
     event,
@@ -287,15 +358,44 @@ test("expandEventOccurrences: moved exception overrides start/end", () => {
   const moved = occs.find((o) => o.occurrenceStart.getTime() === originalStart.getTime());
   assert.ok(moved);
   assert.equal(moved.start.getTime(), movedStart.getTime());
-  assert.equal(moved.end.getTime(), movedEnd.getTime());
+  assert.equal(moved.durationMinutes, 120);
+  assert.equal(moved.end.getTime(), movedStart.getTime() + 120 * 60_000);
   // occurrenceStart (the stable key) must remain the ORIGINAL start.
   assert.equal(moved.occurrenceStart.getTime(), originalStart.getTime());
+
+  // Untouched occurrences keep the series' own duration.
+  const untouched = occs.find((o) => o.occurrenceStart.getTime() !== originalStart.getTime());
+  assert.equal(untouched?.durationMinutes, 30);
+});
+
+test("expandEventOccurrences: exception overriding only newStartAt keeps the series' durationMinutes", () => {
+  const event = makeEvent({
+    groupId: FIXTURE_GROUP_ID,
+    startAt: new Date("2026-01-01T10:00:00Z"),
+    durationMinutes: 45,
+    timezone: "UTC",
+    rrule: "FREQ=DAILY;COUNT=3",
+  });
+  const originalStart = new Date("2026-01-02T10:00:00Z");
+  const movedStart = new Date("2026-01-02T12:00:00Z");
+  const exceptions = [makeException(event.id, originalStart, { newStartAt: movedStart })];
+  const occs = expandEventOccurrences(
+    event,
+    exceptions,
+    new Date("2026-01-01T00:00:00Z"),
+    new Date("2026-01-10T00:00:00Z"),
+  );
+  const moved = occs.find((o) => o.occurrenceStart.getTime() === originalStart.getTime());
+  assert.ok(moved);
+  assert.equal(moved.durationMinutes, 45, "duration falls back to the series' own value");
+  assert.equal(moved.end.getTime(), movedStart.getTime() + 45 * 60_000);
 });
 
 test("expandEventOccurrences: exception overrides title/description/location only", () => {
   const event = makeEvent({
+    groupId: FIXTURE_GROUP_ID,
     startAt: new Date("2026-01-01T10:00:00Z"),
-    endAt: new Date("2026-01-01T10:30:00Z"),
+    durationMinutes: 30,
     timezone: "UTC",
     rrule: "FREQ=DAILY;COUNT=3",
     title: "Original title",
@@ -314,12 +414,14 @@ test("expandEventOccurrences: exception overrides title/description/location onl
   assert.equal(untouched?.title, "Original title");
 });
 
-// ─── Non-recurring, multi-day, all-day, window intersection ───────────────
+// ─── Non-recurring, window intersection, color/duration passthrough ──────
 
-test("expandEventOccurrences: non-recurring single occurrence", () => {
+test("expandEventOccurrences: non-recurring single occurrence carries color + durationMinutes", () => {
   const event = makeEvent({
+    groupId: FIXTURE_GROUP_ID,
     startAt: new Date("2026-02-01T10:00:00Z"),
-    endAt: new Date("2026-02-01T11:00:00Z"),
+    durationMinutes: 60,
+    color: "orange",
     timezone: "UTC",
     rrule: null,
   });
@@ -331,48 +433,25 @@ test("expandEventOccurrences: non-recurring single occurrence", () => {
   );
   assert.equal(occs.length, 1);
   assert.equal(occs[0].isRecurring, false);
-});
-
-test("normalizeAllDayRange + expansion: multi-day all-day event uses exclusive end", () => {
-  const { startAt, endAt } = normalizeAllDayRange("2026-03-10", "2026-03-12", "Europe/Warsaw");
-  // 3 inclusive days (10th, 11th, 12th) -> exclusive end is the 13th.
-  const startWarsaw = DateTime.fromJSDate(startAt, { zone: "utc" }).setZone("Europe/Warsaw");
-  const endWarsaw = DateTime.fromJSDate(endAt, { zone: "utc" }).setZone("Europe/Warsaw");
-  assert.equal(startWarsaw.toISODate(), "2026-03-10");
-  assert.equal(startWarsaw.hour, 0);
-  assert.equal(endWarsaw.toISODate(), "2026-03-13");
-  assert.equal(endWarsaw.hour, 0);
-
-  const event = makeEvent({
-    startAt,
-    endAt,
-    timezone: "Europe/Warsaw",
-    isAllDay: true,
-    rrule: null,
-  });
-  const occs = expandEventOccurrences(
-    event,
-    [],
-    new Date("2026-01-01T00:00:00Z"),
-    new Date("2026-04-01T00:00:00Z"),
-  );
-  assert.equal(occs.length, 1);
-  assert.equal(occs[0].isAllDay, true);
-  assert.equal(occs[0].end.getTime() - occs[0].start.getTime(), 3 * 24 * 60 * 60 * 1000);
+  assert.equal(occs[0].color, "orange");
+  assert.equal(occs[0].durationMinutes, 60);
+  assert.equal(occs[0].source, "group_event");
+  assert.equal(occs[0].groupId, FIXTURE_GROUP_ID);
 });
 
 test("expandEventOccurrences: window intersection includes an event starting before `from` but ending inside", () => {
   const event = makeEvent({
-    startAt: new Date("2026-01-01T00:00:00Z"),
-    endAt: new Date("2026-01-10T00:00:00Z"), // 9-day span
+    groupId: FIXTURE_GROUP_ID,
+    startAt: new Date("2026-01-01T20:00:00Z"),
+    durationMinutes: 600, // 10 hours, spans midnight into 2026-01-02
     timezone: "UTC",
     rrule: null,
   });
   const occs = expandEventOccurrences(
     event,
     [],
-    new Date("2026-01-05T00:00:00Z"),
-    new Date("2026-01-20T00:00:00Z"),
+    new Date("2026-01-02T00:00:00Z"),
+    new Date("2026-01-03T00:00:00Z"),
   );
   assert.equal(
     occs.length,
@@ -383,8 +462,9 @@ test("expandEventOccurrences: window intersection includes an event starting bef
 
 test("expandEventOccurrences: event entirely outside the window is excluded", () => {
   const event = makeEvent({
+    groupId: FIXTURE_GROUP_ID,
     startAt: new Date("2026-01-01T00:00:00Z"),
-    endAt: new Date("2026-01-02T00:00:00Z"),
+    durationMinutes: 60,
     timezone: "UTC",
     rrule: null,
   });
@@ -414,8 +494,9 @@ test("clampWindow: throws when to <= from", () => {
 
 test("expandEventOccurrences: caps occurrences at MAX_OCCURRENCES_PER_EVENT even over a 2-year window", () => {
   const event = makeEvent({
+    groupId: FIXTURE_GROUP_ID,
     startAt: new Date("2026-01-01T00:00:00Z"),
-    endAt: new Date("2026-01-01T00:30:00Z"),
+    durationMinutes: 30,
     timezone: "UTC",
     rrule: "FREQ=DAILY", // ~730 occurrences over 2 years, well above the cap
   });
@@ -426,57 +507,124 @@ test("expandEventOccurrences: caps occurrences at MAX_OCCURRENCES_PER_EVENT even
   assert.equal(occs.length, MAX_OCCURRENCES_PER_EVENT);
 });
 
+// ─── Color/duration validation ─────────────────────────────────────────────
+
+test("isValidDurationMinutes: accepts integers in [15, 1440], rejects everything else", () => {
+  assert.equal(isValidDurationMinutes(MIN_DURATION_MINUTES), true);
+  assert.equal(isValidDurationMinutes(MAX_DURATION_MINUTES), true);
+  assert.equal(isValidDurationMinutes(60), true);
+  assert.equal(isValidDurationMinutes(MIN_DURATION_MINUTES - 1), false);
+  assert.equal(isValidDurationMinutes(MAX_DURATION_MINUTES + 1), false);
+  assert.equal(isValidDurationMinutes(60.5), false);
+  assert.equal(isValidDurationMinutes(0), false);
+  assert.equal(isValidDurationMinutes(-30), false);
+});
+
+test("isValidEventColor: accepts exactly the 8 documented preset keys", () => {
+  assert.equal(EVENT_COLORS.length, 8);
+  for (const color of EVENT_COLORS) {
+    assert.equal(isValidEventColor(color), true);
+  }
+  assert.equal(isValidEventColor("purple"), false);
+  assert.equal(isValidEventColor(""), false);
+  assert.equal(isValidEventColor(DEFAULT_EVENT_COLOR), true);
+});
+
 // ─── DB-backed: create, edit scopes, delete scopes ─────────────────────────
 
 async function cleanupEvent(id: string): Promise<void> {
   await db.delete(calendarEvent).where(eq(calendarEvent.id, id));
 }
 
-test("createEvent: validates timezone, type, and rrule", async () => {
+test("createEvent: validates timezone, type, rrule, color, and durationMinutes", async () => {
   await assert.rejects(() =>
     createEvent({
-      groupId: null,
+      groupId: FIXTURE_GROUP_ID,
       title: "Bad tz",
       type: "other",
-      isAllDay: false,
       startAt: new Date(),
-      endAt: new Date(Date.now() + 1000),
+      durationMinutes: 60,
+      color: DEFAULT_EVENT_COLOR,
       timezone: "Not/AZone",
     }),
   );
   await assert.rejects(() =>
     createEvent({
-      groupId: null,
+      groupId: FIXTURE_GROUP_ID,
       title: "Bad type",
       type: "not-a-real-type",
-      isAllDay: false,
       startAt: new Date(),
-      endAt: new Date(Date.now() + 1000),
+      durationMinutes: 60,
+      color: DEFAULT_EVENT_COLOR,
       timezone: "UTC",
     }),
   );
   await assert.rejects(() =>
     createEvent({
-      groupId: null,
+      groupId: FIXTURE_GROUP_ID,
       title: "Bad freq",
       type: "other",
-      isAllDay: false,
       startAt: new Date(),
-      endAt: new Date(Date.now() + 1000),
+      durationMinutes: 60,
+      color: DEFAULT_EVENT_COLOR,
       timezone: "UTC",
       rrule: "FREQ=HOURLY",
     }),
   );
+  await assert.rejects(() =>
+    createEvent({
+      groupId: FIXTURE_GROUP_ID,
+      title: "Bad color",
+      type: "other",
+      startAt: new Date(),
+      durationMinutes: 60,
+      color: "not-a-real-color",
+      timezone: "UTC",
+    }),
+  );
+  await assert.rejects(() =>
+    createEvent({
+      groupId: FIXTURE_GROUP_ID,
+      title: "Bad duration (too short)",
+      type: "other",
+      startAt: new Date(),
+      durationMinutes: 5,
+      color: DEFAULT_EVENT_COLOR,
+      timezone: "UTC",
+    }),
+  );
+  await assert.rejects(() =>
+    createEvent({
+      groupId: FIXTURE_GROUP_ID,
+      title: "Bad duration (too long)",
+      type: "other",
+      startAt: new Date(),
+      durationMinutes: 1441,
+      color: DEFAULT_EVENT_COLOR,
+      timezone: "UTC",
+    }),
+  );
+  await assert.rejects(() =>
+    createEvent({
+      groupId: FIXTURE_GROUP_ID,
+      title: "Bad duration (non-integer)",
+      type: "other",
+      startAt: new Date(),
+      durationMinutes: 60.5,
+      color: DEFAULT_EVENT_COLOR,
+      timezone: "UTC",
+    }),
+  );
 });
 
-test("createEvent: persists a recurring general event", async () => {
+test("createEvent: persists a recurring group event with duration + color", async () => {
   const row = await createEvent({
-    groupId: null,
+    groupId: FIXTURE_GROUP_ID,
     title: "Weekly rehearsal",
     type: "rehearsal",
-    isAllDay: false,
     startAt: new Date("2026-01-07T18:00:00Z"),
-    endAt: new Date("2026-01-07T19:00:00Z"),
+    durationMinutes: 90,
+    color: "teal",
     timezone: "Europe/Warsaw",
     rrule: "FREQ=WEEKLY;BYDAY=WE",
   });
@@ -484,19 +632,40 @@ test("createEvent: persists a recurring general event", async () => {
     assert.ok(row.id);
     assert.equal(row.title, "Weekly rehearsal");
     assert.equal(row.rrule, "FREQ=WEEKLY;BYDAY=WE");
+    assert.equal(row.durationMinutes, 90);
+    assert.equal(row.color, "teal");
+    assert.equal(row.groupId, FIXTURE_GROUP_ID);
   } finally {
     await cleanupEvent(row.id);
   }
 });
 
+test("createEvent: defaults color to the shared default when not specified is enforced by the API layer, not this function — service requires an explicit color", async () => {
+  // calendar-service.createEvent has no implicit default; the API route is
+  // responsible for defaulting `color` to DEFAULT_EVENT_COLOR before calling
+  // in. Documented here so the contract doesn't silently drift.
+  await assert.rejects(() =>
+    createEvent({
+      groupId: FIXTURE_GROUP_ID,
+      title: "No color supplied",
+      type: "other",
+      startAt: new Date(),
+      durationMinutes: 60,
+      // @ts-expect-error color is required by CreateEventInput
+      color: undefined,
+      timezone: "UTC",
+    }),
+  );
+});
+
 test("edit scope 'this': creates an exception without touching the series", async () => {
   const event = await createEvent({
-    groupId: null,
+    groupId: FIXTURE_GROUP_ID,
     title: "Series",
     type: "other",
-    isAllDay: false,
     startAt: new Date("2026-01-01T10:00:00Z"),
-    endAt: new Date("2026-01-01T10:30:00Z"),
+    durationMinutes: 30,
+    color: DEFAULT_EVENT_COLOR,
     timezone: "UTC",
     rrule: "FREQ=DAILY;COUNT=5",
   });
@@ -537,12 +706,12 @@ test("edit scope 'this': creates an exception without touching the series", asyn
 
 test("delete scope 'this': cancels a single occurrence via an exception", async () => {
   const event = await createEvent({
-    groupId: null,
+    groupId: FIXTURE_GROUP_ID,
     title: "Series",
     type: "other",
-    isAllDay: false,
     startAt: new Date("2026-01-01T10:00:00Z"),
-    endAt: new Date("2026-01-01T10:30:00Z"),
+    durationMinutes: 30,
+    color: DEFAULT_EVENT_COLOR,
     timezone: "UTC",
     rrule: "FREQ=DAILY;COUNT=5",
   });
@@ -576,14 +745,14 @@ test("delete scope 'this': cancels a single occurrence via an exception", async 
   }
 });
 
-test("edit scope 'all': updates the row and preserves exceptions when the schedule is untouched", async () => {
+test("edit scope 'all': updates the row (incl. duration/color) and preserves exceptions when the schedule is untouched", async () => {
   const event = await createEvent({
-    groupId: null,
+    groupId: FIXTURE_GROUP_ID,
     title: "Series",
     type: "other",
-    isAllDay: false,
     startAt: new Date("2026-01-01T10:00:00Z"),
-    endAt: new Date("2026-01-01T10:30:00Z"),
+    durationMinutes: 30,
+    color: DEFAULT_EVENT_COLOR,
     timezone: "UTC",
     rrule: "FREQ=DAILY;COUNT=5",
   });
@@ -598,11 +767,18 @@ test("edit scope 'all': updates the row and preserves exceptions when the schedu
     const result = await updateEventOccurrence({
       eventId: event.id,
       scope: "all",
-      fields: { title: "Renamed series", description: "New description" },
+      fields: {
+        title: "Renamed series",
+        description: "New description",
+        durationMinutes: 45,
+        color: "rose",
+      },
     });
     assert.equal(result.exceptionsCleared, false);
     assert.equal(result.event.title, "Renamed series");
     assert.equal(result.event.description, "New description");
+    assert.equal(result.event.durationMinutes, 45);
+    assert.equal(result.event.color, "rose");
 
     const exceptions = await db
       .select()
@@ -616,12 +792,12 @@ test("edit scope 'all': updates the row and preserves exceptions when the schedu
 
 test("edit scope 'all': clears exceptions and reports exceptionsCleared when the schedule changes", async () => {
   const event = await createEvent({
-    groupId: null,
+    groupId: FIXTURE_GROUP_ID,
     title: "Series",
     type: "other",
-    isAllDay: false,
     startAt: new Date("2026-01-01T10:00:00Z"),
-    endAt: new Date("2026-01-01T10:30:00Z"),
+    durationMinutes: 30,
+    color: DEFAULT_EVENT_COLOR,
     timezone: "UTC",
     rrule: "FREQ=DAILY;COUNT=5",
   });
@@ -653,12 +829,12 @@ test("edit scope 'all': clears exceptions and reports exceptionsCleared when the
 
 test("edit scope 'following': splits the series and redistributes exceptions", async () => {
   const event = await createEvent({
-    groupId: null,
+    groupId: FIXTURE_GROUP_ID,
     title: "Series",
     type: "other",
-    isAllDay: false,
     startAt: new Date("2026-01-01T10:00:00Z"),
-    endAt: new Date("2026-01-01T10:30:00Z"),
+    durationMinutes: 30,
+    color: DEFAULT_EVENT_COLOR,
     timezone: "UTC",
     rrule: "FREQ=DAILY", // open-ended
   });
@@ -730,12 +906,12 @@ test("edit scope 'following': splits the series and redistributes exceptions", a
 
 test("delete scope 'following': truncates the series without creating a new one", async () => {
   const event = await createEvent({
-    groupId: null,
+    groupId: FIXTURE_GROUP_ID,
     title: "Series",
     type: "other",
-    isAllDay: false,
     startAt: new Date("2026-01-01T10:00:00Z"),
-    endAt: new Date("2026-01-01T10:30:00Z"),
+    durationMinutes: 30,
+    color: DEFAULT_EVENT_COLOR,
     timezone: "UTC",
     rrule: "FREQ=DAILY",
   });
@@ -769,12 +945,12 @@ test("delete scope 'following': truncates the series without creating a new one"
 
 test("delete scope 'all': removes the event row and cascades exceptions", async () => {
   const event = await createEvent({
-    groupId: null,
+    groupId: FIXTURE_GROUP_ID,
     title: "Series",
     type: "other",
-    isAllDay: false,
     startAt: new Date("2026-01-01T10:00:00Z"),
-    endAt: new Date("2026-01-01T10:30:00Z"),
+    durationMinutes: 30,
+    color: DEFAULT_EVENT_COLOR,
     timezone: "UTC",
     rrule: "FREQ=DAILY;COUNT=5",
   });
@@ -806,12 +982,12 @@ test("delete scope 'all': removes the event row and cascades exceptions", async 
 test("edit scope 'following' on a NON-recurring event updates in place instead of duplicating (C1)", async () => {
   const title = uniqueId("One-off");
   const event = await createEvent({
-    groupId: null,
+    groupId: FIXTURE_GROUP_ID,
     title,
     type: "other",
-    isAllDay: false,
     startAt: new Date("2026-02-01T10:00:00Z"),
-    endAt: new Date("2026-02-01T11:00:00Z"),
+    durationMinutes: 60,
+    color: DEFAULT_EVENT_COLOR,
     timezone: "UTC",
     // no rrule — a single, non-recurring occurrence.
   });
@@ -847,25 +1023,24 @@ test("edit scope 'following' on a NON-recurring event updates in place instead o
 // ─── C2 regression: one malformed stored rrule must not 500 the whole feed ─
 
 test("getExpandedGroupEvents: a malformed stored rrule on one event is skipped, the rest of the feed still returns (C2)", async () => {
-  const groupId = uniqueId("group"); // no real group row needed — the feed query is a plain equality filter
   const good = await createEvent({
-    groupId: null,
+    groupId: FIXTURE_GROUP_ID,
     title: uniqueId("Good event"),
     type: "other",
-    isAllDay: false,
     startAt: new Date("2026-03-01T10:00:00Z"),
-    endAt: new Date("2026-03-01T11:00:00Z"),
+    durationMinutes: 60,
+    color: DEFAULT_EVENT_COLOR,
     timezone: "UTC",
   });
   const badId = uniqueId("evt");
   await db.insert(calendarEvent).values({
     id: badId,
-    groupId: null,
+    groupId: FIXTURE_GROUP_ID,
     title: uniqueId("Corrupted event"),
     type: "other",
-    isAllDay: false,
     startAt: new Date("2026-03-01T10:00:00Z"),
-    endAt: new Date("2026-03-01T11:00:00Z"),
+    durationMinutes: 60,
+    color: DEFAULT_EVENT_COLOR,
     timezone: "UTC",
     // Inserted directly (bypassing createEvent's validation) to simulate a
     // stored rrule that's no longer valid — FREQ=YEARLY is syntactically
@@ -876,7 +1051,7 @@ test("getExpandedGroupEvents: a malformed stored rrule on one event is skipped, 
 
   try {
     const occs = await getExpandedGroupEvents(
-      groupId,
+      FIXTURE_GROUP_ID,
       new Date("2026-02-25T00:00:00Z"),
       new Date("2026-03-10T00:00:00Z"),
     );
@@ -892,5 +1067,45 @@ test("getExpandedGroupEvents: a malformed stored rrule on one event is skipped, 
   } finally {
     await cleanupEvent(good.id);
     await cleanupEvent(badId);
+  }
+});
+
+test("getExpandedGroupEvents: only returns events for the requested group (no general/platform-wide events exist anymore)", async () => {
+  const otherGroupId = uniqueId("test-group-other");
+  await db.insert(groupTable).values({ id: otherGroupId, name: uniqueId("Other group") });
+
+  const inFixtureGroup = await createEvent({
+    groupId: FIXTURE_GROUP_ID,
+    title: uniqueId("In fixture group"),
+    type: "other",
+    startAt: new Date("2026-04-01T10:00:00Z"),
+    durationMinutes: 60,
+    color: DEFAULT_EVENT_COLOR,
+    timezone: "UTC",
+  });
+  const inOtherGroup = await createEvent({
+    groupId: otherGroupId,
+    title: uniqueId("In other group"),
+    type: "other",
+    startAt: new Date("2026-04-01T10:00:00Z"),
+    durationMinutes: 60,
+    color: DEFAULT_EVENT_COLOR,
+    timezone: "UTC",
+  });
+
+  try {
+    const occs = await getExpandedGroupEvents(
+      FIXTURE_GROUP_ID,
+      new Date("2026-03-25T00:00:00Z"),
+      new Date("2026-04-10T00:00:00Z"),
+    );
+    assert.ok(occs.some((o) => o.eventId === inFixtureGroup.id));
+    assert.ok(occs.every((o) => o.eventId !== inOtherGroup.id));
+    assert.ok(occs.every((o) => o.groupId === FIXTURE_GROUP_ID));
+    assert.ok(occs.every((o) => o.source === "group_event"));
+  } finally {
+    await cleanupEvent(inFixtureGroup.id);
+    await cleanupEvent(inOtherGroup.id);
+    await db.delete(groupTable).where(eq(groupTable.id, otherGroupId));
   }
 });

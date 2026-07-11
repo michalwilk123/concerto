@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, isNull, or } from "drizzle-orm";
+import { and, eq, gte, inArray } from "drizzle-orm";
 import { DateTime, IANAZone } from "luxon";
 import { nanoid } from "nanoid";
 import type { Options as RRuleOptions } from "rrule";
@@ -39,11 +39,33 @@ export const EVENT_TYPES = [
 ] as const;
 export type CalendarEventType = (typeof EVENT_TYPES)[number];
 
+// 8 preset color keys — one shared default ('violet') for everything.
+// Each has a pre-decided black/white text color, decided client-side
+// (components/calendar/event-colors.ts, out of this service's scope).
+export const EVENT_COLORS = [
+  "violet",
+  "blue",
+  "sky",
+  "teal",
+  "green",
+  "amber",
+  "orange",
+  "rose",
+] as const;
+export type CalendarEventColor = (typeof EVENT_COLORS)[number];
+export const DEFAULT_EVENT_COLOR: CalendarEventColor = "violet";
+
+export const MIN_DURATION_MINUTES = 15;
+export const MAX_DURATION_MINUTES = 1440;
+
 const ALLOWED_RRULE_FREQUENCIES = new Set([RRule.DAILY, RRule.WEEKLY, RRule.MONTHLY]);
 
 export type EditScope = "this" | "following" | "all";
 
-export type CalendarSource = "group_event" | "general_event";
+// General (platform-wide) events are gone — every calendarEvent belongs to a
+// group. 'meeting' occurrences are produced by the calendar API route (from
+// the `meeting` table directly), not by this service.
+export type CalendarSource = "group_event" | "meeting";
 
 export interface Occurrence {
   eventId: string;
@@ -51,17 +73,20 @@ export interface Occurrence {
   // used to address a single occurrence for exceptions / scoped edits.
   occurrenceStart: Date;
   start: Date;
+  // Derived, read-only: zoned start + elapsed duration (see expandEventOccurrences's
+  // doc comment for the DST caveat). Never accepted as write input.
   end: Date;
+  durationMinutes: number;
+  color: string;
   title: string;
   description: string | null;
   type: string;
   location: string | null;
   externalLink: string | null;
   meetingId: string | null;
-  isAllDay: boolean;
   isRecurring: boolean;
   timezone: string;
-  groupId: string | null;
+  groupId: string;
   source: CalendarSource;
 }
 
@@ -73,6 +98,16 @@ export function isValidTimezone(timezone: string): boolean {
 
 export function isValidEventType(type: string): type is CalendarEventType {
   return (EVENT_TYPES as readonly string[]).includes(type);
+}
+
+export function isValidEventColor(color: string): color is CalendarEventColor {
+  return (EVENT_COLORS as readonly string[]).includes(color);
+}
+
+export function isValidDurationMinutes(minutes: number): boolean {
+  return (
+    Number.isInteger(minutes) && minutes >= MIN_DURATION_MINUTES && minutes <= MAX_DURATION_MINUTES
+  );
 }
 
 // Parses an RRULE string (no DTSTART inside) and checks it only uses a
@@ -108,40 +143,13 @@ function stringifyRRuleOptions(options: Partial<RRuleOptions>): string {
   return RRule.optionsToString(options).replace(/^RRULE:/, "");
 }
 
-// ─── All-day date convention ────────────────────────────────────────────────
-//
-// All-day events are stored exactly like timed events (startAt/endAt are UTC
-// instants derived from wall-clock 00:00 in the event's timezone), with an
-// EXCLUSIVE end convention: `endAt` is midnight at the start of the day AFTER
-// the last inclusive day. A single-day all-day event on 2026-03-10 therefore
-// has startAt = 2026-03-10T00:00 (tz) and endAt = 2026-03-11T00:00 (tz) — a
-// 24h span. A 3-day event 03-10..03-12 inclusive has endAt = 03-13T00:00.
-// Callers pass `start`/`end` as the first/last INCLUSIVE day (any ISO string,
-// only the date part is used); this helper does the floor/exclusive-end math.
-export function normalizeAllDayRange(
-  startISO: string,
-  endISO: string,
-  timezone: string,
-): { startAt: Date; endAt: Date } {
-  const startDate = DateTime.fromISO(startISO, { zone: timezone }).startOf("day");
-  const endDate = DateTime.fromISO(endISO, { zone: timezone }).startOf("day");
-  if (!startDate.isValid || !endDate.isValid) {
-    throw new Error("Invalid all-day start/end date");
-  }
-  const startAt = startDate.toJSDate();
-  const endAt = endDate.plus({ days: 1 }).toJSDate();
-  if (endAt.getTime() < startAt.getTime()) {
-    throw new Error("All-day end must not be before start");
-  }
-  return { startAt, endAt };
-}
-
 // ─── Floating-time DST-safe expansion ──────────────────────────────────────
 //
-// Recurrence is stored as an RRULE string + startAt/endAt (UTC instants of
-// the FIRST occurrence) + an IANA timezone. To keep e.g. a weekly 19:00
-// Europe/Warsaw rehearsal at 19:00 local across DST transitions, we use the
-// well-known rrule "floating time" technique:
+// Recurrence is stored as an RRULE string + startAt (UTC instant of the
+// FIRST occurrence's START only — there is no stored end/all-day concept
+// anymore) + a duration in minutes + an IANA timezone. To keep e.g. a weekly
+// 19:00 Europe/Warsaw rehearsal at 19:00 local across DST transitions, we use
+// the well-known rrule "floating time" technique for the START:
 //   1. Convert startAt to wall-clock components in the event's timezone.
 //   2. Build a Date whose *UTC* getters equal those wall-clock components
 //      (Date.UTC(y, m, d, hh, mm)) — a "floating" instant with no real tz
@@ -152,6 +160,16 @@ export function normalizeAllDayRange(
 //   4. For each floating result, read its UTC getters back out and re-anchor
 //      them in the real timezone via DateTime.fromObject({...}, {zone}) —
 //      this is where DST is correctly resolved into a real UTC instant.
+//
+// The derived `end` is simpler: it's `start + durationMinutes` of *elapsed*
+// time (plain millisecond arithmetic), not a second wall-clock anchor. This
+// means an occurrence whose window straddles a DST transition will show a
+// wall-clock end time that's shifted by the DST offset relative to what
+// "start + duration" would suggest in naive wall-clock terms — e.g. a 90-
+// minute event starting at 01:30 the night of a Europe/Warsaw spring-forward
+// elapses 90 real minutes, landing at 03:00 local (not 03:00 minus the
+// skipped hour). This is intentional and matches how every other elapsed-
+// duration timer works; only the recurrence START needs wall-clock fidelity.
 
 function wallClockToFloatingUTC(dt: DateTime): Date {
   return new Date(
@@ -235,7 +253,6 @@ export function expandEventOccurrences(
 ): Occurrence[] {
   const { from: winFrom, to: winTo } = clampWindow(from, to);
   const exceptionsByStart = new Map(exceptions.map((e) => [e.occurrenceStart.getTime(), e]));
-  const durationMs = event.endAt.getTime() - event.startAt.getTime();
 
   const originalStarts = computeOriginalOccurrenceStarts(event, winFrom, winTo);
 
@@ -245,7 +262,8 @@ export function expandEventOccurrences(
     if (exception?.isCancelled) continue;
 
     const start = exception?.newStartAt ?? occurrenceStart;
-    const end = exception?.newEndAt ?? new Date(occurrenceStart.getTime() + durationMs);
+    const durationMinutes = exception?.newDurationMinutes ?? event.durationMinutes;
+    const end = new Date(start.getTime() + durationMinutes * 60_000);
     if (!intersectsWindow(start, end, winFrom, winTo)) continue;
 
     occurrences.push({
@@ -253,17 +271,18 @@ export function expandEventOccurrences(
       occurrenceStart,
       start,
       end,
+      durationMinutes,
+      color: event.color,
       title: exception?.newTitle ?? event.title,
       description: exception?.newDescription ?? event.description,
       type: event.type,
       location: exception?.newLocation ?? event.location,
       externalLink: event.externalLink,
       meetingId: event.meetingId,
-      isAllDay: event.isAllDay,
       isRecurring: Boolean(event.rrule),
       timezone: event.timezone,
       groupId: event.groupId,
-      source: event.groupId ? "group_event" : "general_event",
+      source: "group_event",
     });
     if (occurrences.length >= MAX_OCCURRENCES_PER_EVENT) break;
   }
@@ -273,9 +292,8 @@ export function expandEventOccurrences(
 
 // ─── Feed ───────────────────────────────────────────────────────────────────
 
-// Fetches + expands all calendarEvents visible to a group (its own group
-// events plus platform-wide general events) within [from, to). Does NOT
-// include meetings — the caller (the /api/calendar route) reads those
+// Fetches + expands all calendarEvents for a group within [from, to). Does
+// NOT include meetings — the caller (the /api/calendar route) reads those
 // straight from the `meeting` table since that's a read-only cross-cutting
 // concern, not owned by this service.
 export async function getExpandedGroupEvents(
@@ -285,10 +303,7 @@ export async function getExpandedGroupEvents(
 ): Promise<Occurrence[]> {
   const { from: winFrom, to: winTo } = clampWindow(from, to);
 
-  const events = await db
-    .select()
-    .from(calendarEvent)
-    .where(or(eq(calendarEvent.groupId, groupId), isNull(calendarEvent.groupId)));
+  const events = await db.select().from(calendarEvent).where(eq(calendarEvent.groupId, groupId));
 
   if (events.length === 0) return [];
 
@@ -324,16 +339,16 @@ export async function getExpandedGroupEvents(
 // ─── Create ─────────────────────────────────────────────────────────────────
 
 export interface CreateEventInput {
-  groupId: string | null;
+  groupId: string;
   title: string;
   description?: string | null;
   type: string;
   location?: string | null;
   externalLink?: string | null;
   meetingId?: string | null;
-  isAllDay: boolean;
   startAt: Date;
-  endAt: Date;
+  durationMinutes: number;
+  color: string;
   timezone: string;
   rrule?: string | null;
   createdById?: string | null;
@@ -346,8 +361,13 @@ export async function createEvent(input: CreateEventInput): Promise<CalendarEven
   if (!isValidEventType(input.type)) {
     throw new Error(`Invalid event type: ${input.type}`);
   }
-  if (input.endAt.getTime() < input.startAt.getTime()) {
-    throw new Error("end must not be before start");
+  if (!isValidEventColor(input.color)) {
+    throw new Error(`Invalid color: ${input.color}`);
+  }
+  if (!isValidDurationMinutes(input.durationMinutes)) {
+    throw new Error(
+      `durationMinutes must be an integer between ${MIN_DURATION_MINUTES} and ${MAX_DURATION_MINUTES}`,
+    );
   }
   let rrule: string | null = null;
   if (input.rrule) {
@@ -369,9 +389,9 @@ export async function createEvent(input: CreateEventInput): Promise<CalendarEven
       location: input.location ?? null,
       externalLink: input.externalLink ?? null,
       meetingId: input.meetingId ?? null,
-      isAllDay: input.isAllDay,
       startAt: input.startAt,
-      endAt: input.endAt,
+      durationMinutes: input.durationMinutes,
+      color: input.color,
       timezone: input.timezone,
       rrule,
       createdById: input.createdById ?? null,
@@ -390,9 +410,9 @@ export interface UpdateEventFields {
   location?: string | null;
   externalLink?: string | null;
   meetingId?: string | null;
-  isAllDay?: boolean;
   startAt?: Date;
-  endAt?: Date;
+  durationMinutes?: number;
+  color?: string;
   timezone?: string;
   rrule?: string | null;
 }
@@ -410,17 +430,10 @@ async function loadEventOrThrow(eventId: string): Promise<CalendarEventRow> {
 }
 
 // Validates a proposed `meetingId` link before it's written: the meeting must
-// exist and belong to the same group as the event (general events, groupId
-// null, can never link a meeting — rejected outright). Without this, an
+// exist and belong to the same group as the event. Without this, an
 // invalid/foreign meetingId reaches the DB insert/update raw and surfaces as
 // an unhandled FK-violation 500 instead of a clear 400.
-async function validateMeetingLinkOrThrow(
-  meetingId: string,
-  groupId: string | null,
-): Promise<void> {
-  if (groupId === null) {
-    throw new Error("General events cannot be linked to a meeting");
-  }
+async function validateMeetingLinkOrThrow(meetingId: string, groupId: string): Promise<void> {
   const [row] = await db
     .select({ groupId: meeting.groupId })
     .from(meeting)
@@ -441,12 +454,13 @@ function validateUpdateFields(fields: UpdateEventFields): void {
   if (fields.type !== undefined && !isValidEventType(fields.type)) {
     throw new Error(`Invalid event type: ${fields.type}`);
   }
-  if (
-    fields.startAt !== undefined &&
-    fields.endAt !== undefined &&
-    fields.endAt.getTime() < fields.startAt.getTime()
-  ) {
-    throw new Error("end must not be before start");
+  if (fields.color !== undefined && !isValidEventColor(fields.color)) {
+    throw new Error(`Invalid color: ${fields.color}`);
+  }
+  if (fields.durationMinutes !== undefined && !isValidDurationMinutes(fields.durationMinutes)) {
+    throw new Error(
+      `durationMinutes must be an integer between ${MIN_DURATION_MINUTES} and ${MAX_DURATION_MINUTES}`,
+    );
   }
   if (fields.rrule) {
     parseAndValidateRRule(fields.rrule);
@@ -507,7 +521,7 @@ async function updateThis(
       occurrenceStart,
       isCancelled: false,
       newStartAt: fields.startAt ?? null,
-      newEndAt: fields.endAt ?? null,
+      newDurationMinutes: fields.durationMinutes ?? null,
       newTitle: fields.title ?? null,
       newDescription: fields.description ?? null,
       newLocation: fields.location ?? null,
@@ -517,7 +531,7 @@ async function updateThis(
       set: {
         isCancelled: false,
         newStartAt: fields.startAt ?? null,
-        newEndAt: fields.endAt ?? null,
+        newDurationMinutes: fields.durationMinutes ?? null,
         newTitle: fields.title ?? null,
         newDescription: fields.description ?? null,
         newLocation: fields.location ?? null,
@@ -549,9 +563,8 @@ async function updateFollowing(
     await validateMeetingLinkOrThrow(fields.meetingId, event.groupId);
   }
 
-  const durationMs = event.endAt.getTime() - event.startAt.getTime();
   const newStartAt = fields.startAt ?? occurrenceStart;
-  const newEndAt = fields.endAt ?? new Date(newStartAt.getTime() + durationMs);
+  const newDurationMinutes = fields.durationMinutes ?? event.durationMinutes;
   const newTimezone = fields.timezone ?? event.timezone;
   const newRrule = fields.rrule !== undefined ? fields.rrule : event.rrule;
 
@@ -577,9 +590,9 @@ async function updateFollowing(
         location: fields.location !== undefined ? fields.location : event.location,
         externalLink: fields.externalLink !== undefined ? fields.externalLink : event.externalLink,
         meetingId: fields.meetingId !== undefined ? fields.meetingId : event.meetingId,
-        isAllDay: fields.isAllDay ?? event.isAllDay,
         startAt: newStartAt,
-        endAt: newEndAt,
+        durationMinutes: newDurationMinutes,
+        color: fields.color ?? event.color,
         timezone: newTimezone,
         rrule: newRrule ? stringifyRRuleOptions(parseAndValidateRRule(newRrule)) : null,
         createdById: event.createdById,
@@ -609,8 +622,8 @@ async function updateFollowing(
 // scope 'all': updates the series row directly. If the schedule itself
 // changes (startAt/rrule/timezone present in the patch), existing exceptions
 // are dropped — their occurrenceStart keys are no longer guaranteed to line
-// up with the new pattern, and reconciling them is out of scope for Phase 1.
-// This is reported back as `exceptionsCleared: true` so the API/UI can warn.
+// up with the new pattern, and reconciling them is out of scope. This is
+// reported back as `exceptionsCleared: true` so the API/UI can warn.
 async function updateAll(
   event: CalendarEventRow,
   fields: UpdateEventFields,
@@ -629,9 +642,9 @@ async function updateAll(
   if (fields.location !== undefined) updateData.location = fields.location;
   if (fields.externalLink !== undefined) updateData.externalLink = fields.externalLink;
   if (fields.meetingId !== undefined) updateData.meetingId = fields.meetingId;
-  if (fields.isAllDay !== undefined) updateData.isAllDay = fields.isAllDay;
   if (fields.startAt !== undefined) updateData.startAt = fields.startAt;
-  if (fields.endAt !== undefined) updateData.endAt = fields.endAt;
+  if (fields.durationMinutes !== undefined) updateData.durationMinutes = fields.durationMinutes;
+  if (fields.color !== undefined) updateData.color = fields.color;
   if (fields.timezone !== undefined) updateData.timezone = fields.timezone;
   if (fields.rrule !== undefined) {
     updateData.rrule = fields.rrule

@@ -95,8 +95,10 @@ const meeting = pgTable("meeting", {
     .references(() => group.id, { onDelete: "cascade" }),
   rtkMeetingId: text("rtk_meeting_id"),
   accessPolicy: text("access_policy").notNull().default("signed_in"),
-  entryPolicy: text("entry_policy").notNull().default("after_host"),
   requiresApproval: boolean("requires_approval").notNull().default(false),
+  scheduledStart: timestamp("scheduled_start"),
+  scheduledDurationMinutes: integer("scheduled_duration_minutes"),
+  scheduleTimezone: text("schedule_timezone"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 

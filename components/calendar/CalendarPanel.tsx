@@ -1,36 +1,26 @@
 "use client";
 
-import type { DatesSetArg, EventClickArg, EventInput } from "@fullcalendar/core";
-import dayGridPlugin from "@fullcalendar/daygrid";
-import listPlugin from "@fullcalendar/list";
-import FullCalendar from "@fullcalendar/react";
-import timeGridPlugin from "@fullcalendar/timegrid";
-import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { DateTime } from "luxon";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup, type ButtonGroupItem } from "@/components/ui/button-group";
-import { IconButton } from "@/components/ui/icon-button";
+import { HelpTip } from "@/components/ui/tooltip";
 import { Typography } from "@/components/ui/typography";
-import { useIsMobile } from "@/hooks/useIsMobile";
 import { useTranslation } from "@/hooks/useTranslation";
 import { calendarApi } from "./calendar-api";
-import { colorForSource } from "./calendar-colors";
-import { fullCalendarFirstDay, fullCalendarLocale } from "./calendar-locale";
+import { firstDayOfWeek, intlLocale } from "./calendar-locale";
 import { EditScopeDialog } from "./EditScopeDialog";
 import { EventDetailModal } from "./EventDetailModal";
 import { EventFormModal } from "./EventFormModal";
+import { getMonthGridDays, MonthGrid } from "./MonthGrid";
 import type { CalendarOccurrence, EditScope } from "./types";
-
-type ViewName = "dayGridMonth" | "timeGridWeek" | "timeGridDay" | "listWeek";
 
 interface CalendarPanelProps {
   groupId: string;
   /** Teacher or admin of this group — may create/edit/delete calendar events. */
   isPrivileged: boolean;
-  /** Global admin — may also toggle "general" (all-groups) events, and edit/delete them. */
-  isAdmin: boolean;
 }
 
 interface FormState {
@@ -38,6 +28,8 @@ interface FormState {
   mode: "create" | "edit";
   scope: EditScope;
   occurrence: CalendarOccurrence | null;
+  /** Prefilled date/time for a day-click create (mode "create" only, ignored otherwise). */
+  prefill: { date: string; time: string } | null;
 }
 
 interface ScopeDialogState {
@@ -46,44 +38,25 @@ interface ScopeDialogState {
   occurrence: CalendarOccurrence | null;
 }
 
-// FullCalendar's own CSS custom properties — pointing them at the app's design
-// tokens (app/globals.css) makes the grid/toolbar/list read as native instead
-// of shipping FullCalendar's default light theme. The built-in header toolbar
-// is disabled entirely (headerToolbar={false} below) in favor of the app's
-// own ButtonGroup, so no button-specific overrides are needed here.
-const fullCalendarThemeVars: React.CSSProperties = {
-  ["--fc-border-color" as string]: "var(--border-subtle)",
-  ["--fc-page-bg-color" as string]: "transparent",
-  ["--fc-neutral-bg-color" as string]: "var(--bg-tertiary)",
-  ["--fc-list-event-hover-bg-color" as string]: "var(--bg-tertiary)",
-  ["--fc-today-bg-color" as string]: "color-mix(in srgb, var(--accent-purple) 8%, transparent)",
-  ["--fc-event-text-color" as string]: "#ffffff",
-  ["--fc-small-font-size" as string]: "0.78rem",
-  color: "var(--text-primary)",
+const DEFAULT_FORM_STATE: FormState = {
+  open: false,
+  mode: "create",
+  scope: "all",
+  occurrence: null,
+  prefill: null,
 };
 
-export function CalendarPanel({ groupId, isPrivileged, isAdmin }: CalendarPanelProps) {
+export function CalendarPanel({ groupId, isPrivileged }: CalendarPanelProps) {
   const { t, currentLanguage } = useTranslation();
-  const isMobile = useIsMobile();
-  const fcLocale = useMemo(() => fullCalendarLocale(currentLanguage), [currentLanguage]);
-  const fcFirstDay = useMemo(() => fullCalendarFirstDay(currentLanguage), [currentLanguage]);
-  const calendarRef = useRef<FullCalendar>(null);
-  const rangeRef = useRef<{ from: Date; to: Date } | null>(null);
-  const appliedMobileDefault = useRef(false);
+  const firstDay = useMemo(() => firstDayOfWeek(currentLanguage), [currentLanguage]);
 
-  const [view, setView] = useState<ViewName>("dayGridMonth");
+  const [visibleMonth, setVisibleMonth] = useState(() => DateTime.local().startOf("month"));
   const [occurrences, setOccurrences] = useState<CalendarOccurrence[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [rangeLabel, setRangeLabel] = useState("");
 
   const [detailOccurrence, setDetailOccurrence] = useState<CalendarOccurrence | null>(null);
-  const [formState, setFormState] = useState<FormState>({
-    open: false,
-    mode: "create",
-    scope: "all",
-    occurrence: null,
-  });
+  const [formState, setFormState] = useState<FormState>(DEFAULT_FORM_STATE);
   const [scopeDialog, setScopeDialog] = useState<ScopeDialogState>({
     open: false,
     purpose: "edit",
@@ -93,16 +66,16 @@ export function CalendarPanel({ groupId, isPrivileged, isAdmin }: CalendarPanelP
     null,
   );
 
-  // On first load, narrow viewports default to the list view (a month grid
-  // doesn't fit usefully on a phone). Only applied once so it doesn't fight a
-  // manual view switch made afterwards.
-  useEffect(() => {
-    if (isMobile && !appliedMobileDefault.current) {
-      appliedMobileDefault.current = true;
-      setView("listWeek");
-      calendarRef.current?.getApi().changeView("listWeek");
-    }
-  }, [isMobile]);
+  const rangeRef = useRef<{ from: Date; to: Date } | null>(null);
+
+  // The padded 6-week grid range (adjacent-month days included) — the feed
+  // is fetched for exactly this window so every rendered day has its events.
+  const gridDays = useMemo(
+    () => getMonthGridDays(visibleMonth, firstDay),
+    [visibleMonth, firstDay],
+  );
+  const rangeFrom = gridDays[0].startOf("day");
+  const rangeTo = gridDays[gridDays.length - 1].endOf("day");
 
   const fetchRange = useCallback(
     (from: Date, to: Date) => {
@@ -123,73 +96,36 @@ export function CalendarPanel({ groupId, isPrivileged, isAdmin }: CalendarPanelP
     if (range) fetchRange(range.from, range.to);
   }, [fetchRange]);
 
-  const handleDatesSet = useCallback(
-    (arg: DatesSetArg) => {
-      setRangeLabel(arg.view.title);
-      fetchRange(arg.start, arg.end);
-    },
-    [fetchRange],
-  );
-
-  const events: EventInput[] = useMemo(
-    () =>
-      occurrences.map((occ) => {
-        // FullCalendar's default timeZone is 'local' (the viewer's browser tz),
-        // so a raw UTC instant passed as `start`/`end` for an all-day occurrence
-        // would land on the wrong calendar day for a viewer in a different tz
-        // than the event's own timezone. Instead, compute date-only
-        // ("YYYY-MM-DD") strings in the EVENT's own timezone — FC treats
-        // date-only strings as tz-independent calendar days, so every viewer
-        // sees the same day regardless of their local tz. `end` stays
-        // exclusive: the backend already stores all-day `endAt` as exclusive
-        // midnight in the event's timezone, so its date component here is
-        // already the correct exclusive FC end.
-        const zone = occ.timezone ?? "UTC";
-        const start = occ.isAllDay
-          ? DateTime.fromISO(occ.start, { zone }).toFormat("yyyy-MM-dd")
-          : occ.start;
-        const end = occ.isAllDay
-          ? DateTime.fromISO(occ.end, { zone }).toFormat("yyyy-MM-dd")
-          : occ.end;
-        return {
-          id: `${occ.eventId}::${occ.occurrenceStart}`,
-          title: occ.title,
-          start,
-          end,
-          allDay: occ.isAllDay,
-          backgroundColor: colorForSource(occ.source),
-          borderColor: colorForSource(occ.source),
-          textColor: "#ffffff",
-          extendedProps: { occurrence: occ },
-        };
-      }),
-    [occurrences],
-  );
-
-  const handleEventClick = useCallback((arg: EventClickArg) => {
-    setDetailOccurrence(arg.event.extendedProps.occurrence as CalendarOccurrence);
-  }, []);
+  // Re-fetches whenever the group or the visible month (-> grid range)
+  // changes. Keyed off the millisecond values (not the DateTime objects,
+  // which are recreated every render) so this doesn't re-run needlessly.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: rangeFrom/rangeTo are derived from visibleMonth/firstDay every render — their millis (already in the dep array) are the real trigger
+  useEffect(() => {
+    fetchRange(rangeFrom.toJSDate(), rangeTo.toJSDate());
+  }, [fetchRange, rangeFrom.toMillis(), rangeTo.toMillis()]);
 
   const canManageOccurrence = useCallback(
-    (occ: CalendarOccurrence) => {
-      if (!isPrivileged || occ.source === "meeting") return false;
-      // General (all-groups) events require a global admin to edit/delete,
-      // mirroring app/api/events/[id]/route.ts's requireEventWriteAccess.
-      if (occ.groupId === null) return isAdmin;
-      return true;
-    },
-    [isPrivileged, isAdmin],
+    (occ: CalendarOccurrence) => isPrivileged && occ.source !== "meeting",
+    [isPrivileged],
   );
 
-  const openCreate = () =>
-    setFormState({ open: true, mode: "create", scope: "all", occurrence: null });
+  const openCreate = () => setFormState({ ...DEFAULT_FORM_STATE, open: true });
+
+  const openCreateFromDay = (day: DateTime) => {
+    if (!isPrivileged) return;
+    setFormState({
+      ...DEFAULT_FORM_STATE,
+      open: true,
+      prefill: { date: day.toFormat("yyyy-MM-dd"), time: "12:00" },
+    });
+  };
 
   const openEdit = (occ: CalendarOccurrence) => {
     setDetailOccurrence(null);
     if (occ.isRecurring) {
       setScopeDialog({ open: true, purpose: "edit", occurrence: occ });
     } else {
-      setFormState({ open: true, mode: "edit", scope: "all", occurrence: occ });
+      setFormState({ open: true, mode: "edit", scope: "all", occurrence: occ, prefill: null });
     }
   };
 
@@ -209,7 +145,7 @@ export function CalendarPanel({ groupId, isPrivileged, isAdmin }: CalendarPanelP
     closeScopeDialog();
     if (!occ) return;
     if (purpose === "edit") {
-      setFormState({ open: true, mode: "edit", scope, occurrence: occ });
+      setFormState({ open: true, mode: "edit", scope, occurrence: occ, prefill: null });
       return;
     }
     try {
@@ -232,17 +168,30 @@ export function CalendarPanel({ groupId, isPrivileged, isAdmin }: CalendarPanelP
     }
   };
 
-  const changeView = (id: string) => {
-    setView(id as ViewName);
-    calendarRef.current?.getApi().changeView(id);
-  };
+  const goPrev = () => setVisibleMonth((m) => m.minus({ months: 1 }));
+  const goNext = () => setVisibleMonth((m) => m.plus({ months: 1 }));
+  const goCurrent = () => setVisibleMonth(DateTime.local().startOf("month"));
+  const isCurrentMonth = visibleMonth.hasSame(DateTime.local(), "month");
 
-  const viewItems: ButtonGroupItem[] = [
-    { id: "dayGridMonth", label: t("calendar.viewMonth") },
-    { id: "timeGridWeek", label: t("calendar.viewWeek") },
-    { id: "timeGridDay", label: t("calendar.viewDay") },
-    { id: "listWeek", label: t("calendar.viewList") },
+  const navItems: ButtonGroupItem[] = [
+    { id: "prev", label: t("calendar.nav.previous"), onClick: goPrev },
+    {
+      id: "current",
+      label: t("calendar.nav.current"),
+      onClick: goCurrent,
+      disabled: isCurrentMonth,
+    },
+    { id: "next", label: t("calendar.nav.next"), onClick: goNext },
   ];
+
+  const monthLabel = useMemo(
+    () =>
+      new Intl.DateTimeFormat(intlLocale(currentLanguage), {
+        month: "long",
+        year: "numeric",
+      }).format(visibleMonth.toJSDate()),
+    [currentLanguage, visibleMonth],
+  );
 
   return (
     <div>
@@ -253,12 +202,18 @@ export function CalendarPanel({ groupId, isPrivileged, isAdmin }: CalendarPanelP
           justifyContent: "space-between",
           gap: 12,
           flexWrap: "wrap",
-          marginBottom: 12,
+          marginBottom: 16,
         }}
       >
-        <Typography as="h2" variant="titleMd">
-          {t("calendar.title")}
-        </Typography>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <Typography as="h2" variant="titleMd" style={{ margin: 0 }}>
+            {t("calendar.title")}
+          </Typography>
+          <Typography variant="bodySm" tone="secondary" style={{ margin: 0 }}>
+            {monthLabel}
+          </Typography>
+          <HelpTip label={t("calendar.help.label")} content={t("calendar.help.content")} />
+        </div>
         {isPrivileged && (
           <Button variant="primary" size="sm" iconStart={<Plus size={16} />} onClick={openCreate}>
             {t("calendar.createButton")}
@@ -266,63 +221,15 @@ export function CalendarPanel({ groupId, isPrivileged, isAdmin }: CalendarPanelP
         )}
       </div>
 
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-          flexWrap: "wrap",
-          marginBottom: 12,
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <IconButton
-            aria-label={t("calendar.prev")}
-            size="sm"
-            variant="square"
-            onClick={() => calendarRef.current?.getApi().prev()}
-          >
-            <ChevronLeft size={16} />
-          </IconButton>
-          <IconButton
-            aria-label={t("calendar.next")}
-            size="sm"
-            variant="square"
-            onClick={() => calendarRef.current?.getApi().next()}
-          >
-            <ChevronRight size={16} />
-          </IconButton>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => calendarRef.current?.getApi().today()}
-          >
-            {t("calendar.today")}
-          </Button>
-          <Typography variant="bodySm" tone="secondary" style={{ marginLeft: 4 }}>
-            {rangeLabel}
-          </Typography>
-        </div>
-
-        <ButtonGroup
-          variant="segmented"
-          size="sm"
-          items={viewItems}
-          activeId={view}
-          onSelect={changeView}
-        />
-      </div>
-
       {loadError && (
         <div
           style={{
             padding: "8px 12px",
             marginBottom: 12,
-            background: "rgba(239,68,68,0.08)",
-            border: "1px solid rgba(239,68,68,0.2)",
+            background: "var(--status-error-bg)",
+            border: "1px solid var(--status-error-border)",
             borderRadius: "var(--radius-md)",
-            color: "#f87171",
+            color: "var(--status-error-fg)",
             fontSize: "0.82rem",
           }}
         >
@@ -330,28 +237,20 @@ export function CalendarPanel({ groupId, isPrivileged, isAdmin }: CalendarPanelP
         </div>
       )}
 
-      <div
-        style={{
-          ...fullCalendarThemeVars,
-          height: isMobile ? 600 : 720,
-          opacity: loading ? 0.6 : 1,
-          transition: "opacity 0.15s",
-        }}
-      >
-        <FullCalendar
-          ref={calendarRef}
-          plugins={[dayGridPlugin, timeGridPlugin, listPlugin]}
-          initialView={view}
-          headerToolbar={false}
-          height="100%"
-          locale={fcLocale}
-          firstDay={fcFirstDay}
-          events={events}
-          eventClick={handleEventClick}
-          datesSet={handleDatesSet}
-          noEventsText={t("calendar.noEventsInRange")}
-          dayMaxEvents={3}
+      <div style={{ opacity: loading ? 0.6 : 1, transition: "opacity 0.15s" }}>
+        <MonthGrid
+          visibleMonth={visibleMonth}
+          occurrences={occurrences}
+          isPrivileged={isPrivileged}
+          locale={currentLanguage}
+          firstDay={firstDay}
+          onDayClick={openCreateFromDay}
+          onEventClick={setDetailOccurrence}
         />
+      </div>
+
+      <div style={{ marginTop: 12 }}>
+        <ButtonGroup variant="toolbar" size="sm" items={navItems} />
       </div>
 
       <EventDetailModal
@@ -366,10 +265,10 @@ export function CalendarPanel({ groupId, isPrivileged, isAdmin }: CalendarPanelP
         open={formState.open}
         onClose={() => setFormState((prev) => ({ ...prev, open: false }))}
         groupId={groupId}
-        isAdmin={isAdmin}
         mode={formState.mode}
         scope={formState.scope}
         occurrence={formState.occurrence}
+        prefill={formState.prefill}
         onSaved={refetch}
       />
 

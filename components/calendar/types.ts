@@ -1,52 +1,36 @@
-// Client-side mirror of the calendar event shapes served by the Phase 1 backend
-// (lib/services/calendar-service.ts / app/api/calendar/route.ts). Duplicated here
-// instead of imported because the service module pulls in server-only code (db
-// driver) that must never reach the client bundle.
+// Client-side mirror of the calendar occurrence/event shapes served by the
+// backend (lib/services/calendar-service.ts / app/api/calendar/route.ts).
+// Duplicated here instead of imported because the service module pulls in
+// server-only code (db driver) that must never reach the client bundle.
 
-export const EVENT_TYPES = [
-  "mobility",
-  "transnational_meeting",
-  "workshop",
-  "rehearsal",
-  "local_workshop",
-  "concert",
-  "milestone",
-  "preparation",
-  "other",
-] as const;
-
-export type CalendarEventType = (typeof EVENT_TYPES)[number];
-
-export type CalendarSource = "group_event" | "general_event" | "meeting";
-
-export type AccessPolicy = "link" | "signed_in" | "assigned";
-export type EntryPolicy = "after_host" | "at_start" | "anytime";
 export type EditScope = "this" | "following" | "all";
+
+export type CalendarSource = "group_event" | "meeting";
 
 /** One expanded occurrence as returned by GET /api/calendar. */
 export interface CalendarOccurrence {
   eventId: string;
-  // ISO instant — the ORIGINAL (un-overridden) start of this occurrence. Stable
-  // key used to address a single occurrence for scoped edits/deletes.
+  // ISO instant — the ORIGINAL (un-overridden) start of this occurrence.
+  // Stable key used to address a single occurrence for scoped edits/deletes.
   occurrenceStart: string;
   start: string;
+  // Derived, read-only: zoned start + durationMinutes. Never accepted as
+  // write input (create/update send `durationMinutes`, never `end`).
   end: string;
+  durationMinutes: number;
+  // One of EVENT_COLORS' keys (components/calendar/event-colors.ts). An
+  // unrecognized value from the server falls back to the default there.
+  color: string;
   title: string;
   description: string | null;
-  // One of CalendarEventType for group_event/general_event, or "meeting".
   type: string;
   location: string | null;
   externalLink: string | null;
   meetingId: string | null;
-  isAllDay: boolean;
   isRecurring: boolean;
-  timezone: string | null;
-  groupId: string | null;
+  timezone: string;
+  groupId: string;
   source: CalendarSource;
-  // Only present when source === "meeting".
-  accessPolicy?: AccessPolicy;
-  entryPolicy?: EntryPolicy;
-  requiresApproval?: boolean;
 }
 
 /**
@@ -57,16 +41,16 @@ export interface CalendarOccurrence {
  */
 export interface CalendarEventRecord {
   id: string;
-  groupId: string | null;
+  groupId: string;
   title: string;
   description: string | null;
   type: string;
   location: string | null;
   externalLink: string | null;
   meetingId: string | null;
-  isAllDay: boolean;
   startAt: string;
-  endAt: string;
+  durationMinutes: number;
+  color: string;
   timezone: string;
   rrule: string | null;
   createdById: string | null;
@@ -74,25 +58,19 @@ export interface CalendarEventRecord {
   updatedAt: string;
 }
 
+/** POST /api/events body (and the writable subset of PATCH). */
 export interface EventFormFields {
   title: string;
   description: string | null;
-  type: CalendarEventType;
-  groupId: string | null;
-  isAllDay: boolean;
+  type: string;
+  groupId: string;
   start: string;
-  end: string;
+  durationMinutes: number;
+  color: string;
   timezone: string;
   rrule: string | null;
-  /** No location input in the simplified form (EventFormModal) — omitted
-   *  entirely from create/update payloads rather than sent as null, so an
-   *  existing event's location (set before this simplification) is left
-   *  untouched by an update. Optional here purely so TypeScript allows the
-   *  key to be left out of both calendarApi.create's argument and the
-   *  Partial<EventFormFields> update payload. */
-  location?: string | null;
+  location: string | null;
   externalLink: string | null;
-  /** Optional linked internal meeting (group events only; backend rejects it
-   *  on general events and validates same-group linkage). */
-  meetingId?: string | null;
+  /** Optional linked internal meeting (backend validates same-group linkage). */
+  meetingId: string | null;
 }

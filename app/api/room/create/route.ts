@@ -4,12 +4,14 @@ import { nanoid } from "nanoid";
 import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { groupMember, meeting, meetingParticipant } from "@/db/schema";
+import { armWindowEndTimerIfScheduled } from "@/lib/api-helpers";
 import { requireGroupTeacher } from "@/lib/auth-helpers";
 import { createEmptyRoom, rooms } from "@/lib/room-store";
-import type { AccessPolicy, EntryPolicy } from "@/lib/services/meeting-gates";
+import type { AccessPolicy } from "@/lib/services/meeting-gates";
 
 const ACCESS_POLICIES: AccessPolicy[] = ["link", "signed_in", "assigned"];
-const ENTRY_POLICIES: EntryPolicy[] = ["after_host", "at_start", "anytime"];
+const MIN_DURATION_MINUTES = 15;
+const MAX_DURATION_MINUTES = 1440;
 
 function parseIsoDate(value: unknown, field: string): { value: Date | null; error?: string } {
   if (value === undefined || value === null) return { value: null };
@@ -45,10 +47,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid accessPolicy" }, { status: 400 });
   }
 
-  const entryPolicy: EntryPolicy = body.entryPolicy ?? "after_host";
-  if (!ENTRY_POLICIES.includes(entryPolicy)) {
-    return NextResponse.json({ error: "Invalid entryPolicy" }, { status: 400 });
-  }
+  // `entryPolicy` is silently ignored for backward compat — the two
+  // behaviors it used to select are now hardcoded by presence/absence of a
+  // schedule (see lib/services/meeting-gates.ts).
 
   if (typeof requiresApproval !== "boolean") {
     return NextResponse.json({ error: "requiresApproval must be a boolean" }, { status: 400 });
@@ -60,12 +61,31 @@ export async function POST(request: NextRequest) {
   );
   if (startError) return NextResponse.json({ error: startError }, { status: 400 });
 
-  const { value: scheduledEnd, error: endError } = parseIsoDate(body.scheduledEnd, "scheduledEnd");
-  if (endError) return NextResponse.json({ error: endError }, { status: 400 });
-
-  if (scheduledStart && scheduledEnd && scheduledEnd.getTime() < scheduledStart.getTime()) {
+  let scheduledDurationMinutes: number | null = null;
+  if (scheduledStart) {
+    if (body.scheduledDurationMinutes === undefined || body.scheduledDurationMinutes === null) {
+      scheduledDurationMinutes = 60;
+    } else if (
+      typeof body.scheduledDurationMinutes !== "number" ||
+      !Number.isInteger(body.scheduledDurationMinutes) ||
+      body.scheduledDurationMinutes < MIN_DURATION_MINUTES ||
+      body.scheduledDurationMinutes > MAX_DURATION_MINUTES
+    ) {
+      return NextResponse.json(
+        {
+          error: `scheduledDurationMinutes must be an integer between ${MIN_DURATION_MINUTES} and ${MAX_DURATION_MINUTES}`,
+        },
+        { status: 400 },
+      );
+    } else {
+      scheduledDurationMinutes = body.scheduledDurationMinutes;
+    }
+  } else if (
+    body.scheduledDurationMinutes !== undefined &&
+    body.scheduledDurationMinutes !== null
+  ) {
     return NextResponse.json(
-      { error: "scheduledEnd must not be before scheduledStart" },
+      { error: "scheduledDurationMinutes can only be set together with scheduledStart" },
       { status: 400 },
     );
   }
@@ -130,10 +150,9 @@ export async function POST(request: NextRequest) {
         name: meetingName,
         groupId,
         accessPolicy,
-        entryPolicy,
         requiresApproval,
         scheduledStart,
-        scheduledEnd,
+        scheduledDurationMinutes,
         scheduleTimezone: scheduledStart ? scheduleTimezone : null,
       });
 
@@ -150,7 +169,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Failed to create meeting" }, { status: 500 });
   }
 
-  rooms.set(dbMeetingId, createEmptyRoom(groupId));
+  const newRoom = createEmptyRoom(groupId, null, scheduledStart, scheduledDurationMinutes);
+  rooms.set(dbMeetingId, newRoom);
+  armWindowEndTimerIfScheduled(dbMeetingId, newRoom, scheduledStart, scheduledDurationMinutes);
 
   console.log(
     `[room/create] Room created: meetingId=${dbMeetingId}, creator=${creatorName}, groupId=${groupId}`,

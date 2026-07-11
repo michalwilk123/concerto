@@ -9,8 +9,9 @@ import { useTranslation } from "@/hooks/useTranslation";
 import { useRouter } from "@/i18n/navigation";
 import { roomApi } from "@/lib/api-client";
 import { useSession } from "@/lib/auth-client";
-import { isTeacher, type Role } from "@/types/room";
+import type { Role } from "@/types/room";
 import ErrorPhase from "../ErrorPhase";
+import MeetingEndedPhase from "../MeetingEndedPhase";
 import NameEntryPhase from "../NameEntryPhase";
 import WaitingForApprovalPhase from "../WaitingForApprovalPhase";
 import WaitingForHostPhase from "../WaitingForHostPhase";
@@ -42,6 +43,7 @@ function MeetContent() {
     | "waitingForHost"
     | "waitingForApproval"
     | "waitingForStart"
+    | "ended"
   >("init");
   const [participantName, setParticipantName] = useState("");
   const [participantId, setParticipantId] = useState<string | null>(null);
@@ -61,6 +63,7 @@ function MeetContent() {
   // exchange below.
   const [mobileSessionToken, setMobileSessionToken] = useState<string | null>(null);
   const [scheduledStart, setScheduledStart] = useState<string | null>(null);
+  const [opensAt, setOpensAt] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [autoJoinAttempt, setAutoJoinAttempt] = useState(false);
   const [initialized, setInitialized] = useState(false);
@@ -268,7 +271,12 @@ function MeetContent() {
         }
         if (result.status === "waiting_for_start") {
           setScheduledStart(result.scheduledStart ?? null);
+          setOpensAt(result.opensAt ?? null);
           setPhase("waitingForStart");
+          return;
+        }
+        if (result.status === "meeting_ended") {
+          setPhase("ended");
           return;
         }
 
@@ -318,9 +326,9 @@ function MeetContent() {
 
   // Polling effect: while in a waiting phase, poll /api/room/status every 3s.
   // This covers waitingForHost/waitingForApproval (room-state driven) and
-  // waitingForStart (schedule-driven, via meetingRow.entryPolicy/scheduledStart)
+  // waitingForStart (schedule-driven, via meetingRow.scheduledStart/scheduledDurationMinutes)
   // — so we don't need to re-hit the full join flow every tick just to find out
-  // whether the scheduled time has passed.
+  // whether the scheduled time has passed (or the meeting has ended).
   useEffect(() => {
     if (
       (phase !== "waitingForHost" &&
@@ -352,10 +360,15 @@ function MeetContent() {
           setPhase("error");
           return;
         }
+        if (result.status === "meeting_ended") {
+          setPhase("ended");
+          return;
+        }
         if (phase === "waitingForStart") {
           if (result.status === "waiting_for_start") {
             // Still before the scheduled start — keep the countdown current.
             setScheduledStart(result.scheduledStart ?? null);
+            setOpensAt(result.opensAt ?? null);
           } else {
             // Scheduled start has passed — re-run the full join flow so the
             // remaining gates (approval/host presence) are evaluated for real.
@@ -448,9 +461,14 @@ function MeetContent() {
     return (
       <WaitingForStartPhase
         scheduledStart={scheduledStart}
+        opensAt={opensAt}
         onBack={() => router.push("/dashboard")}
       />
     );
+  }
+
+  if (phase === "ended") {
+    return <MeetingEndedPhase onBack={() => router.push("/dashboard")} />;
   }
 
   if (phase === "error") {

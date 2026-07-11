@@ -67,26 +67,26 @@ test("calendar feed route requires group membership", () => {
   );
 });
 
-test("event create route requires group teacher for group events and admin for general events", () => {
+test("event create route requires group teacher and rejects missing/null groupId (no general events)", () => {
   const src = readRoute("app/api/events/route.ts");
-  assert.ok(src.includes("requireGroupTeacher"), "group events should require requireGroupTeacher");
+  assert.ok(src.includes("requireGroupTeacher"), "should require requireGroupTeacher");
   assert.ok(
-    src.includes("requireAdmin"),
-    "general (groupId null) events should require requireAdmin",
+    !src.includes("requireAdmin"),
+    "general (platform-wide) events are gone — no admin-only branch should remain",
   );
-  // The branch must actually be conditioned on groupId, not just present anywhere.
   assert.ok(
-    /groupId === null\s*\?\s*await requireAdmin\(\)\s*:\s*await requireGroupTeacher\(groupId\)/.test(
-      src,
-    ),
-    "permission must branch on groupId === null (general -> admin, else -> group teacher)",
+    /typeof groupId !== "string"/.test(src),
+    "groupId must be validated as a required string (general events, groupId null, are rejected)",
   );
 });
 
-test("event [id] route PATCH/DELETE require group teacher or admin based on the event's own groupId", () => {
+test("event [id] route PATCH/DELETE require group teacher based on the event's own groupId (no general events)", () => {
   const src = readRoute("app/api/events/[id]/route.ts");
   assert.ok(src.includes("requireGroupTeacher"), "group events should require requireGroupTeacher");
-  assert.ok(src.includes("requireAdmin"), "general events should require requireAdmin");
+  assert.ok(
+    !src.includes("requireAdmin"),
+    "general (platform-wide) events are gone — no admin-only branch should remain",
+  );
   assert.ok(
     src.includes("PATCH") && src.includes("DELETE"),
     "route should handle both PATCH and DELETE",
@@ -163,7 +163,7 @@ test("audio delete route checks auth before the row lookup, then requires group 
   );
 });
 
-test("event [id] route GET requires group membership for group events and plain auth for general events", () => {
+test("event [id] route GET requires group membership (no general events, so no requireAuth fallback)", () => {
   const src = readRoute("app/api/events/[id]/route.ts");
   const getStart = src.indexOf("export async function GET");
   assert.ok(getStart !== -1, "route should export a GET handler");
@@ -172,10 +172,6 @@ test("event [id] route GET requires group membership for group events and plain 
   assert.ok(
     getSection.includes("requireGroupMember"),
     "GET should require group membership for group events",
-  );
-  assert.ok(
-    getSection.includes("requireAuth"),
-    "GET should fall back to requireAuth for general (groupId null) events",
   );
 });
 

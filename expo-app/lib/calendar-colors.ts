@@ -1,38 +1,23 @@
-import { colors } from "@/constants/theme";
-import type { CalendarSource } from "@/lib/types";
-
-// Mirrors the web client's components/calendar/calendar-colors.ts, which
-// pulls app/globals.css's --accent-purple/-orange/-green. Source is the
-// primary visual distinction on both platforms — the hex values below are
-// the same accent constants already used elsewhere in constants/theme.ts,
-// so the mobile calendar matches the web app's color-coding exactly.
-export const SOURCE_COLORS: Record<CalendarSource, string> = {
-  group_event: colors.accentPurple,
-  general_event: colors.accentOrange,
-  meeting: colors.accentGreen,
+// Mirrors the web client's components/calendar/event-colors.ts. Colors are
+// now per-event (stored as a key on the occurrence itself), not derived from
+// the event's source — every event/meeting picks one of these 8 keys, each
+// with a pre-decided (never computed at runtime) black/white text color.
+// "violet" is the shared default for meetings (no picker) and any occurrence
+// whose color key we don't recognize (e.g. added by a future palette entry
+// this build predates).
+export const EVENT_COLORS: Record<string, { bg: string; text: string }> = {
+  violet: { bg: "#8b5cf6", text: "#ffffff" },
+  blue: { bg: "#3b82f6", text: "#ffffff" },
+  sky: { bg: "#0ea5e9", text: "#000000" },
+  teal: { bg: "#14b8a6", text: "#000000" },
+  green: { bg: "#22c55e", text: "#000000" },
+  amber: { bg: "#f59e0b", text: "#000000" },
+  orange: { bg: "#f97316", text: "#000000" },
+  rose: { bg: "#f43f5e", text: "#ffffff" },
 };
 
-export function colorForSource(source: CalendarSource): string {
-  return SOURCE_COLORS[source];
-}
+const DEFAULT_COLOR = EVENT_COLORS.violet;
 
-const SOURCE_LABELS: Record<CalendarSource, string> = {
-  group_event: "Group event",
-  general_event: "General event",
-  meeting: "Meeting",
-};
-
-export function labelForSource(source: CalendarSource): string {
-  return SOURCE_LABELS[source];
-}
-
-const SOURCE_TONES: Record<CalendarSource, "purple" | "orange" | "green"> = {
-  group_event: "purple",
-  general_event: "orange",
-  meeting: "green",
-};
-
-/** Maps a source to the Badge component's `tone` prop. */
-export function toneForSource(source: CalendarSource): "purple" | "orange" | "green" {
-  return SOURCE_TONES[source];
+export function colorForOccurrence(occ: { color: string }): { bg: string; text: string } {
+  return EVENT_COLORS[occ.color] ?? DEFAULT_COLOR;
 }

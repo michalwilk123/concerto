@@ -109,7 +109,6 @@ async function ensureMeeting(name: string, groupId: string): Promise<string> {
     // join (see app/api/room/join/route.ts), which is stubbed under
     // E2E_STUB_EXTERNALS anyway.
     accessPolicy: "signed_in",
-    entryPolicy: "anytime",
   });
   console.log(`[e2e-seed] created meeting "${name}" (id=${id})`);
   return id;

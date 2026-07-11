@@ -5,33 +5,42 @@ export interface Group {
 }
 
 export type AccessPolicy = "link" | "signed_in" | "assigned";
-export type EntryPolicy = "after_host" | "at_start" | "anytime";
 
 export interface Meeting {
   id: string;
   name: string;
   groupId: string;
   accessPolicy: AccessPolicy;
-  entryPolicy: EntryPolicy;
   requiresApproval: boolean;
   scheduledStart: string | null;
-  scheduledEnd: string | null;
+  scheduledDurationMinutes: number | null;
   scheduleTimezone: string | null;
   folderId: string | null;
   createdAt: string;
 }
 
 export interface JoinRoomResponse {
-  status: "joined" | "waiting_for_host" | "waiting_for_approval" | "waiting_for_start";
+  status:
+    | "joined"
+    | "waiting_for_host"
+    | "waiting_for_approval"
+    | "waiting_for_start"
+    | "meeting_ended";
   token?: string;
   role?: "teacher" | "student";
   groupId?: string;
   scheduledStart?: string;
+  opensAt?: string;
 }
 
 export interface MobileMeetingJoinResponse {
   participantId?: string;
-  status: "joined" | "waiting_for_host" | "waiting_for_approval" | "waiting_for_start";
+  status:
+    | "joined"
+    | "waiting_for_host"
+    | "waiting_for_approval"
+    | "waiting_for_start"
+    | "meeting_ended";
   authToken?: string;
   token?: string;
   role?: "teacher" | "student";
@@ -39,6 +48,7 @@ export interface MobileMeetingJoinResponse {
   message?: string;
   rtkMeetingId?: string;
   scheduledStart?: string;
+  opensAt?: string;
 }
 
 export interface StatusPollResponse {
@@ -48,12 +58,14 @@ export interface StatusPollResponse {
     | "rejected"
     | "host_present"
     | "waiting_for_host"
-    | "waiting_for_start";
+    | "waiting_for_start"
+    | "meeting_ended";
   token?: string;
   authToken?: string;
   role?: string;
   groupId?: string;
   scheduledStart?: string;
+  opensAt?: string;
 }
 
 export type AudioRecordingStatus = "recording" | "processing" | "ready" | "failed";
@@ -119,29 +131,34 @@ export interface ChatMessage {
 
 // Mirrors the web client's components/calendar/types.ts (server contract:
 // app/api/calendar/route.ts / lib/services/calendar-service.ts).
-export type CalendarSource = "group_event" | "general_event" | "meeting";
+export type CalendarSource = "group_event" | "meeting";
 
-/** One expanded occurrence as returned by GET /api/calendar. */
+/** One expanded occurrence as returned by GET /api/calendar. All-day events
+ *  were removed from the product entirely — every occurrence is timed and
+ *  carries a duration + color (see lib/calendar-colors.ts). */
 export interface CalendarOccurrence {
   eventId: string;
   // ISO instant — the ORIGINAL (un-overridden) start of this occurrence.
   occurrenceStart: string;
   start: string;
+  // Derived = start + durationMinutes. Read-only, never a write input.
   end: string;
+  durationMinutes: number;
+  // One of the EVENT_COLORS keys in lib/calendar-colors.ts; unknown values
+  // fall back to "violet".
+  color: string;
   title: string;
   description: string | null;
-  // One of the CalendarEventType slugs for group_event/general_event, or "meeting".
+  // One of the CalendarEventType slugs for group_event, or "meeting".
   type: string;
   location: string | null;
   externalLink: string | null;
   meetingId: string | null;
-  isAllDay: boolean;
   isRecurring: boolean;
-  timezone: string | null;
-  groupId: string | null;
+  timezone: string;
+  groupId: string;
   source: CalendarSource;
   // Only present when source === "meeting".
   accessPolicy?: AccessPolicy;
-  entryPolicy?: EntryPolicy;
   requiresApproval?: boolean;
 }

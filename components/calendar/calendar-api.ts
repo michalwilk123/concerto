@@ -40,6 +40,9 @@ export const calendarApi = {
     eventId: string,
     scope: EditScope,
     occurrenceStart: string | undefined,
+    // Scope "this" only overrides a subset of fields (see updateThis in
+    // lib/services/calendar-service.ts) — Partial<> lets each call site send
+    // just what applies to the resolved scope.
     fields: Partial<EventFormFields>,
   ): Promise<unknown> {
     const response = await fetch(`/api/events/${eventId}`, {

@@ -56,12 +56,19 @@ export async function POST(request: NextRequest) {
       const participantId = event.participant?.customParticipantId;
 
       if (participantId) {
+        // Scheduling fields come from the room cache (see Room's doc
+        // comment / finding F4) instead of a fresh SELECT on every
+        // participantLeft webhook — the room is kept in sync at
+        // create/restore time and by the meetings PATCH route.
         meetingRoomService.handleParticipantLeft({
           meetingId,
           room,
           participantId,
-          kickAllParticipants: async (rtkMeetingId) => {
-            await kickAllActiveSessionParticipants(rtkMeetingId);
+          scheduledStart: room.scheduledStart,
+          scheduledDurationMinutes: room.scheduledDurationMinutes,
+          kickAllParticipants: async () => {
+            if (!room.rtkMeetingId) return;
+            await kickAllActiveSessionParticipants(room.rtkMeetingId);
           },
           deleteMeetingRoom: (id) => {
             rooms.delete(id);

@@ -1,13 +1,12 @@
 import { useRouter } from "expo-router";
 import type { ReactNode } from "react";
 import { Alert, Linking, Modal, ScrollView, StyleSheet, View } from "react-native";
-import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { IconButton } from "@/components/ui/IconButton";
 import { Typography } from "@/components/ui/Typography";
 import { colors, spacing } from "@/constants/theme";
-import { colorForSource, labelForSource, toneForSource } from "@/lib/calendar-colors";
-import { formatOccurrenceDateRange } from "@/lib/calendar-utils";
+import { colorForOccurrence } from "@/lib/calendar-colors";
+import { formatDurationMinutes, formatOccurrenceDateRange } from "@/lib/calendar-utils";
 import type { CalendarOccurrence } from "@/lib/types";
 
 interface EventDetailModalProps {
@@ -21,12 +20,6 @@ function accessPolicyLabel(policy: string): string {
   return "Group members";
 }
 
-function entryPolicyLabel(policy: string): string {
-  if (policy === "at_start") return "At the scheduled start";
-  if (policy === "anytime") return "Anytime";
-  return "After a host joins";
-}
-
 /** Prefixes a bare `example.com`-style link with `https://` so
  *  `Linking.openURL` doesn't reject it for lacking a scheme. Links that
  *  already carry a scheme (`https://`, `mailto:`, etc. — anything with
@@ -38,7 +31,7 @@ function normalizeExternalLink(link: string): string {
 /** Read-only occurrence detail (Ticket 17). Mirrors the web client's
  *  components/calendar/EventDetailModal.tsx layout/fields, minus the
  *  edit/delete actions (never available on mobile). Meeting occurrences —
- *  or group/general events with a linked meeting — get a Join button that
+ *  or group events with a linked meeting — get a Join button that
  *  reuses the app's existing join flow: navigating to meeting-detail with
  *  {meetingId, meetingName}, exactly like meetings.tsx's handleJoin. */
 export function EventDetailModal({ occurrence, onClose }: EventDetailModalProps) {
@@ -46,7 +39,7 @@ export function EventDetailModal({ occurrence, onClose }: EventDetailModalProps)
 
   if (!occurrence) return null;
 
-  const color = colorForSource(occurrence.source);
+  const color = colorForOccurrence(occurrence).bg;
 
   const handleJoin = () => {
     if (!occurrence.meetingId) return;
@@ -78,13 +71,11 @@ export function EventDetailModal({ occurrence, onClose }: EventDetailModalProps)
         </View>
 
         <ScrollView contentContainerStyle={styles.body}>
-          <Badge
-            label={labelForSource(occurrence.source)}
-            tone={toneForSource(occurrence.source)}
-            style={styles.badge}
-          />
-
           <DetailRow label="Date">{formatOccurrenceDateRange(occurrence)}</DetailRow>
+
+          <DetailRow label="Duration">
+            {formatDurationMinutes(occurrence.durationMinutes)}
+          </DetailRow>
 
           {occurrence.location && <DetailRow label="Location">{occurrence.location}</DetailRow>}
 
@@ -108,9 +99,6 @@ export function EventDetailModal({ occurrence, onClose }: EventDetailModalProps)
             <>
               {occurrence.accessPolicy && (
                 <DetailRow label="Access">{accessPolicyLabel(occurrence.accessPolicy)}</DetailRow>
-              )}
-              {occurrence.entryPolicy && (
-                <DetailRow label="Entry">{entryPolicyLabel(occurrence.entryPolicy)}</DetailRow>
               )}
               {occurrence.requiresApproval !== undefined && (
                 <DetailRow label="Approval">
@@ -172,9 +160,6 @@ const styles = StyleSheet.create({
   body: {
     padding: spacing.lg,
     gap: spacing.md,
-  },
-  badge: {
-    marginBottom: spacing.xs,
   },
   row: {
     gap: 2,

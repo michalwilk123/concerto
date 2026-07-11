@@ -1,14 +1,14 @@
 "use client";
 
-import { CalendarDays, ExternalLink, MapPin, Video } from "lucide-react";
-import { DateTime } from "luxon";
-import { Badge } from "@/components/ui/badge";
+import { CalendarDays, Clock, ExternalLink, MapPin, Repeat, Video } from "lucide-react";
 import { ButtonGroup, type ButtonGroupItem } from "@/components/ui/button-group";
+import { formatDurationMinutes } from "@/components/ui/duration-picker";
 import { Modal } from "@/components/ui/modal";
 import { Typography } from "@/components/ui/typography";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useRouter } from "@/i18n/navigation";
-import { colorForSource } from "./calendar-colors";
+import { formatOccurrenceTime, intlLocale } from "./calendar-locale";
+import { resolveEventColor } from "./event-colors";
 import type { CalendarOccurrence } from "./types";
 
 interface EventDetailModalProps {
@@ -19,52 +19,19 @@ interface EventDetailModalProps {
   onDelete: (occurrence: CalendarOccurrence) => void;
 }
 
-function formatDateRange(occurrence: CalendarOccurrence): string {
+function formatDateTimeRange(occurrence: CalendarOccurrence, locale: string): string {
   const start = new Date(occurrence.start);
   const end = new Date(occurrence.end);
-
-  if (occurrence.isAllDay) {
-    // All-day dates must be read in the EVENT's own timezone, not converted
-    // to the viewer's local instant — a raw UTC-instant -> local-Date
-    // conversion can shift the displayed day for a viewer in a different
-    // timezone than the event (same class of bug as the FullCalendar grid
-    // rendering fix; see CalendarPanel.tsx). Backend all-day convention:
-    // endAt is EXCLUSIVE midnight (in the event's tz) — subtract a moment to
-    // get the last inclusive day for display.
-    const zone = occurrence.timezone ?? "UTC";
-    const startZoned = DateTime.fromISO(occurrence.start, { zone });
-    const endZoned = DateTime.fromISO(occurrence.end, { zone }).minus({ milliseconds: 1 });
-    const startStr = startZoned.toFormat("dd LLL yyyy");
-    const endStr = endZoned.toFormat("dd LLL yyyy");
-    return startStr === endStr ? startStr : `${startStr} – ${endStr}`;
-  }
-
+  const bcp47 = intlLocale(locale);
   const sameDay = start.toDateString() === end.toDateString();
   const dateFmt: Intl.DateTimeFormatOptions = { year: "numeric", month: "short", day: "numeric" };
-  const timeFmt: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit" };
+  const startTime = formatOccurrenceTime(start, locale);
+  const endTime = formatOccurrenceTime(end, locale);
 
   if (sameDay) {
-    return `${start.toLocaleDateString(undefined, dateFmt)}, ${start.toLocaleTimeString(undefined, timeFmt)} – ${end.toLocaleTimeString(undefined, timeFmt)}`;
+    return `${start.toLocaleDateString(bcp47, dateFmt)}, ${startTime} – ${endTime}`;
   }
-  return `${start.toLocaleDateString(undefined, dateFmt)} ${start.toLocaleTimeString(undefined, timeFmt)} – ${end.toLocaleDateString(undefined, dateFmt)} ${end.toLocaleTimeString(undefined, timeFmt)}`;
-}
-
-function sourceLabel(occurrence: CalendarOccurrence, t: (key: string) => string): string {
-  if (occurrence.source === "group_event") return t("calendar.source.groupEvent");
-  if (occurrence.source === "general_event") return t("calendar.source.generalEvent");
-  return t("calendar.source.meeting");
-}
-
-function accessPolicyLabel(policy: string, t: (key: string) => string): string {
-  if (policy === "link") return t("meetings.visibilityAnyone");
-  if (policy === "assigned") return t("meetings.visibilityAssigned");
-  return t("meetings.visibilityGroup");
-}
-
-function entryPolicyLabel(policy: string, t: (key: string) => string): string {
-  if (policy === "at_start") return t("calendar.entryPolicy.atStart");
-  if (policy === "anytime") return t("calendar.entryPolicy.anytime");
-  return t("calendar.entryPolicy.afterHost");
+  return `${start.toLocaleDateString(bcp47, dateFmt)} ${startTime} – ${end.toLocaleDateString(bcp47, dateFmt)} ${endTime}`;
 }
 
 export function EventDetailModal({
@@ -74,23 +41,20 @@ export function EventDetailModal({
   onEdit,
   onDelete,
 }: EventDetailModalProps) {
-  const { t } = useTranslation();
+  const { t, currentLanguage } = useTranslation();
   const router = useRouter();
 
   if (!occurrence) return null;
 
   const isMeeting = occurrence.source === "meeting";
-  const color = colorForSource(occurrence.source);
+  const color = resolveEventColor(occurrence.color);
 
   const footerActions: ButtonGroupItem[] = [
     { id: "close", label: t("calendar.detail.close"), onClick: onClose },
   ];
   // A meeting join link applies both to meeting-source occurrences (the
-  // occurrence IS a scheduled meeting) and to group_event/general_event
-  // occurrences that have an optional linked meeting (occurrence.meetingId
-  // set) — the feed already carries meetingId for both cases (see
-  // lib/services/calendar-service.ts's Occurrence.meetingId and
-  // app/api/calendar/route.ts's meeting-source mapping).
+  // occurrence IS a scheduled meeting) and to group_event occurrences that
+  // have an optional linked meeting (occurrence.meetingId set).
   if (occurrence.meetingId) {
     footerActions.push({
       id: "join",
@@ -117,14 +81,14 @@ export function EventDetailModal({
   return (
     <Modal open={Boolean(occurrence)} onClose={onClose} maxWidth={460}>
       <div style={{ padding: "var(--space-xl) var(--space-xl) var(--space-lg)" }}>
-        <div style={{ display: "flex", alignItems: "flex-start", gap: 10, marginBottom: 10 }}>
+        <div style={{ display: "flex", alignItems: "flex-start", gap: 10, marginBottom: 16 }}>
           <span
             aria-hidden
             style={{
               width: 10,
               height: 10,
               borderRadius: 999,
-              background: color,
+              background: color.bg,
               marginTop: 6,
               flexShrink: 0,
             }}
@@ -134,14 +98,20 @@ export function EventDetailModal({
           </Typography>
         </div>
 
-        <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
-          <Badge label={sourceLabel(occurrence, t)} color={color} />
-        </div>
-
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <DetailRow icon={<CalendarDays size={16} />} label={t("calendar.detail.date")}>
-            {formatDateRange(occurrence)}
+            {formatDateTimeRange(occurrence, currentLanguage)}
           </DetailRow>
+
+          <DetailRow icon={<Clock size={16} />} label={t("calendar.detail.duration")}>
+            {formatDurationMinutes(occurrence.durationMinutes)}
+          </DetailRow>
+
+          {occurrence.isRecurring && (
+            <DetailRow icon={<Repeat size={16} />} label={t("calendar.detail.recurrence")}>
+              {t("calendar.detail.repeatsWeekly")}
+            </DetailRow>
+          )}
 
           {occurrence.location && (
             <DetailRow icon={<MapPin size={16} />} label={t("calendar.detail.location")}>
@@ -172,28 +142,6 @@ export function EventDetailModal({
             <DetailRow icon={<Video size={16} />} label={t("calendar.detail.linkedMeeting")}>
               {t("calendar.detail.linkedMeetingYes")}
             </DetailRow>
-          )}
-
-          {isMeeting && (
-            <>
-              {occurrence.accessPolicy && (
-                <DetailRow icon={<Video size={16} />} label={t("calendar.detail.access")}>
-                  {accessPolicyLabel(occurrence.accessPolicy, t)}
-                </DetailRow>
-              )}
-              {occurrence.entryPolicy && (
-                <DetailRow label={t("calendar.detail.entry")}>
-                  {entryPolicyLabel(occurrence.entryPolicy, t)}
-                </DetailRow>
-              )}
-              {occurrence.requiresApproval !== undefined && (
-                <DetailRow label={t("calendar.detail.approval")}>
-                  {occurrence.requiresApproval
-                    ? t("meetings.approvalYes")
-                    : t("meetings.approvalNo")}
-                </DetailRow>
-              )}
-            </>
           )}
         </div>
       </div>

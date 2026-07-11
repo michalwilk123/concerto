@@ -4,7 +4,12 @@ import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { groupMember, meeting, meetingParticipant, meetingSession } from "@/db/schema";
 import type { Role } from "@/types/room";
-import { addParticipant, createMeeting, roleToPreset } from "./realtimekit";
+import {
+  addParticipant,
+  createMeeting,
+  kickAllActiveSessionParticipants,
+  roleToPreset,
+} from "./realtimekit";
 import {
   createEmptyRoom,
   type Room,
@@ -12,8 +17,45 @@ import {
   rooms,
   rtkCreationLocks,
 } from "./room-store";
-import { evaluateMeetingGates, type MeetingGateActor } from "./services/meeting-gates";
-import type { JoinMeetingPolicy } from "./services/meeting-room-service";
+import {
+  type AccessPolicy,
+  evaluateMeetingGates,
+  type GateResult,
+  type MeetingGateActor,
+} from "./services/meeting-gates";
+import { meetingRoomService } from "./services/meeting-room";
+import { computeHostPresentForGate, type JoinMeetingPolicy } from "./services/meeting-room-service";
+
+/**
+ * Arms the scheduled-meeting window-end timer for a room, if applicable.
+ * Safe to call unconditionally — no-ops for ad-hoc meetings (no
+ * scheduledStart) and is itself idempotent (armWindowEndTimer no-ops if
+ * already armed). Called whenever a room is created OR restored, per the
+ * plan's "timers are armed on create/restore, and re-checked on join"
+ * design (window-end timers are not authoritative on their own).
+ */
+export function armWindowEndTimerIfScheduled(
+  meetingId: string,
+  room: Room,
+  scheduledStart: Date | null,
+  scheduledDurationMinutes: number | null,
+): void {
+  if (!scheduledStart) return;
+  meetingRoomService.armWindowEndTimer({
+    meetingId,
+    room,
+    scheduledStart,
+    scheduledDurationMinutes,
+    getCurrentRoom: () => rooms.get(meetingId),
+    kickAllParticipants: async () => {
+      if (!room.rtkMeetingId) return;
+      await kickAllActiveSessionParticipants(room.rtkMeetingId);
+    },
+    deleteMeetingRoom: (id) => {
+      rooms.delete(id);
+    },
+  });
+}
 
 /**
  * Get a room by meeting ID, restoring it from the DB if not in memory.
@@ -60,8 +102,19 @@ export async function getOrRestoreRoom(meetingId: string): Promise<Room | NextRe
         return existingAfterDb;
       }
 
-      const restoredRoom = createEmptyRoom(meetingRow.groupId, meetingRow.rtkMeetingId);
+      const restoredRoom = createEmptyRoom(
+        meetingRow.groupId,
+        meetingRow.rtkMeetingId,
+        meetingRow.scheduledStart,
+        meetingRow.scheduledDurationMinutes,
+      );
       rooms.set(meetingId, restoredRoom);
+      armWindowEndTimerIfScheduled(
+        meetingId,
+        restoredRoom,
+        meetingRow.scheduledStart,
+        meetingRow.scheduledDurationMinutes,
+      );
       console.log(
         `[getOrRestoreRoom] Restored room ${meetingId} from DB (rtkMeetingId=${meetingRow.rtkMeetingId})`,
       );
@@ -77,14 +130,18 @@ export async function getOrRestoreRoom(meetingId: string): Promise<Room | NextRe
 }
 
 /**
- * Determine the role of a user in a group. Returns "teacher" for admins and group teachers.
+ * Like `determineRole`, but also returns whether the query found a group
+ * membership row at all — lets callers that need both the role AND
+ * `isGroupMember` (`buildMeetingGateActor`, via its `precomputed` param)
+ * reuse this single groupMember SELECT instead of running the identical
+ * query twice back-to-back, as the two status-poll routes used to.
  */
-export async function determineRole(
+export async function determineRoleAndMembership(
   groupId: string,
   userId: string,
   userRole?: string | null,
-): Promise<Role> {
-  if (userRole === "admin") return "teacher";
+): Promise<{ role: Role; isGroupMember: boolean }> {
+  if (userRole === "admin") return { role: "teacher", isGroupMember: true };
 
   const [member] = await db
     .select()
@@ -92,8 +149,19 @@ export async function determineRole(
     .where(and(eq(groupMember.groupId, groupId), eq(groupMember.userId, userId)))
     .limit(1);
 
-  if (member?.role === "teacher") return "teacher";
-  return "student";
+  if (member?.role === "teacher") return { role: "teacher", isGroupMember: true };
+  return { role: "student", isGroupMember: Boolean(member) };
+}
+
+/**
+ * Determine the role of a user in a group. Returns "teacher" for admins and group teachers.
+ */
+export async function determineRole(
+  groupId: string,
+  userId: string,
+  userRole?: string | null,
+): Promise<Role> {
+  return (await determineRoleAndMembership(groupId, userId, userRole)).role;
 }
 
 /**
@@ -107,30 +175,45 @@ export async function buildMeetingGateActor(params: {
   meetingId: string;
   userId: string;
   role: Role;
+  /**
+   * When the caller already knows group membership (e.g. from
+   * `determineRoleAndMembership`'s single query), pass it here so this
+   * function skips re-running the identical groupMember SELECT — shaves a
+   * redundant DB round-trip off the hot status-poll path (both status
+   * routes call `determineRoleAndMembership` first anyway).
+   */
+  precomputed?: { isGroupMember: boolean };
 }): Promise<MeetingGateActor> {
-  const { groupId, meetingId, userId, role } = params;
+  const { groupId, meetingId, userId, role, precomputed } = params;
 
   if (role === "teacher") {
     // Teachers/admins bypass every gate — no need to look anything else up.
     return { kind: "user", isGroupMember: true, isAssigned: true, isTeacher: true };
   }
 
-  const [member] = await db
-    .select({ id: groupMember.id })
-    .from(groupMember)
-    .where(and(eq(groupMember.groupId, groupId), eq(groupMember.userId, userId)))
-    .limit(1);
-
-  const [assignment] = await db
-    .select({ id: meetingParticipant.id })
-    .from(meetingParticipant)
-    .where(and(eq(meetingParticipant.meetingId, meetingId), eq(meetingParticipant.userId, userId)))
-    .limit(1);
+  const [isGroupMember, assignment] = await Promise.all([
+    precomputed
+      ? Promise.resolve(precomputed.isGroupMember)
+      : db
+          .select({ id: groupMember.id })
+          .from(groupMember)
+          .where(and(eq(groupMember.groupId, groupId), eq(groupMember.userId, userId)))
+          .limit(1)
+          .then((rows) => Boolean(rows[0])),
+    db
+      .select({ id: meetingParticipant.id })
+      .from(meetingParticipant)
+      .where(
+        and(eq(meetingParticipant.meetingId, meetingId), eq(meetingParticipant.userId, userId)),
+      )
+      .limit(1)
+      .then((rows) => Boolean(rows[0])),
+  ]);
 
   return {
     kind: "user",
-    isGroupMember: Boolean(member),
-    isAssigned: Boolean(assignment),
+    isGroupMember,
+    isAssigned: assignment,
     isTeacher: false,
   };
 }
@@ -235,16 +318,22 @@ export async function ensureRealtimeKitMeeting(
  * attempt's outcome, instead of unconditionally before the gate is known.
  *
  * A rejected/waiting joiner (access_denied, waiting_for_start,
- * waiting_for_host) must NOT spin up an RTK meeting — pre-evaluates the same
- * pure gate `joinMeeting()` will check moments later (same `now`, so the
- * result is guaranteed consistent) and only calls `ensureRealtimeKitMeeting`
- * when the outcome is an actual admission ("allowed"), or a
- * waiting_for_approval enqueue — the RTK meeting must already exist for that
- * case too, since a teacher approving later (`/api/room/waiting/approve`)
- * requires `room.rtkMeetingId` to be set.
+ * waiting_for_host, meeting_ended) must NOT spin up an RTK meeting —
+ * pre-evaluates the same pure gate `joinMeeting()` will check moments later
+ * (same `now`, same hostPresent-computation, so the result is guaranteed
+ * consistent) and only calls `ensureRealtimeKitMeeting` when the outcome is
+ * an actual admission ("allowed"), or a waiting_for_approval enqueue — the
+ * RTK meeting must already exist for that case too, since a teacher
+ * approving later (`/api/room/waiting/approve`) requires
+ * `room.rtkMeetingId` to be set.
  *
  * Callers should pass this same `now` into the subsequent `joinMeeting()`
- * call so the two gate evaluations can never disagree.
+ * call so the two gate evaluations can never disagree. Note this
+ * pre-check does NOT itself run join-time reconciliation (tearing down a
+ * stale past-window room) — that's `joinMeeting`'s job moments later — but
+ * since reconciliation never changes the gate's allowed/reason outcome
+ * (only whether the room object happens to already be cleared), the two
+ * evaluations stay consistent regardless.
  */
 export async function ensureRealtimeKitMeetingForGate(params: {
   meetingId: string;
@@ -259,7 +348,8 @@ export async function ensureRealtimeKitMeetingForGate(params: {
   const gate = evaluateMeetingGates({
     meeting: policy,
     actor,
-    hostPresent: room.connectedTeachers.size > 0,
+    hostPresent: computeHostPresentForGate(policy, room),
+    roomEnding: room.ending === true,
     now,
   });
 
@@ -282,15 +372,84 @@ export async function createRealtimeKitParticipant(params: {
 }): Promise<{ token: string; participantId: string }> {
   const { room, rtkMeetingId, participantName, participantId, role } = params;
   const preset = roleToPreset(role);
-  const { id, token } = await addParticipant(
-    rtkMeetingId,
-    participantName,
-    preset,
-    participantId,
-  );
+  const { id, token } = await addParticipant(rtkMeetingId, participantName, preset, participantId);
   room.participants.set(participantId, { rtkId: id, participantName, role });
   if (role === "teacher") {
     room.connectedTeachers.add(participantId);
   }
   return { token, participantId: id };
+}
+
+/**
+ * Shared scheduling-gate evaluation used by app/api/room/status,
+ * app/api/mobile/.../status, and app/api/room/waiting/approve — previously
+ * ~36-50 lines duplicated (near-)verbatim across all three. Returns `null`
+ * when the meeting isn't scheduled (nothing to gate — ad-hoc meetings never
+ * produce `waiting_for_start`/`meeting_ended`) or the meeting row can't be
+ * found, otherwise the same `GateResult` `joinMeeting()` would compute.
+ *
+ * Reads `scheduledStart`/`scheduledDurationMinutes` off the cached `room`
+ * (see Room's doc comment / finding F4) instead of re-selecting them from
+ * the DB on every poll tick — only `accessPolicy`/`requiresApproval` still
+ * need a DB read, and only when the room cache says the meeting is actually
+ * scheduled.
+ */
+export async function evaluateMeetingSchedulingGate(params: {
+  meetingId: string;
+  room: Room;
+  actor: MeetingGateActor;
+  now?: Date;
+}): Promise<GateResult | null> {
+  const { meetingId, room, actor, now } = params;
+  if (!room.scheduledStart) return null;
+
+  const [meetingRow] = await db
+    .select({
+      accessPolicy: meeting.accessPolicy,
+      requiresApproval: meeting.requiresApproval,
+    })
+    .from(meeting)
+    .where(eq(meeting.id, meetingId))
+    .limit(1);
+  if (!meetingRow) return null;
+
+  return evaluateMeetingGates({
+    meeting: {
+      accessPolicy: meetingRow.accessPolicy as AccessPolicy,
+      requiresApproval: meetingRow.requiresApproval,
+      scheduledStart: room.scheduledStart,
+      scheduledDurationMinutes: room.scheduledDurationMinutes,
+    },
+    actor,
+    hostPresent: computeHostPresentForGate({ scheduledStart: room.scheduledStart }, room),
+    roomEnding: room.ending === true,
+    now: now ?? new Date(),
+  });
+}
+
+/**
+ * The `{kickAllParticipants, deleteMeetingRoom, registerMeetingRoom}` ops
+ * object every join route (room/join, room/guest-join, mobile join) passes
+ * to `MeetingRoomService.joinMeeting` — byte-identical across all three,
+ * each closing only over the same `room` reference the route already holds
+ * and the shared `rooms` registry. Deliberately NOT reused by
+ * admin-leave/webhook, whose teardown ops differ.
+ */
+export function buildRoomTeardownOps(room: Room): {
+  kickAllParticipants: () => Promise<void>;
+  deleteMeetingRoom: (meetingId: string) => void;
+  registerMeetingRoom: (meetingId: string, r: Room) => void;
+} {
+  return {
+    kickAllParticipants: async () => {
+      if (!room.rtkMeetingId) return;
+      await kickAllActiveSessionParticipants(room.rtkMeetingId);
+    },
+    deleteMeetingRoom: (meetingId: string) => {
+      rooms.delete(meetingId);
+    },
+    registerMeetingRoom: (meetingId: string, r: Room) => {
+      rooms.set(meetingId, r);
+    },
+  };
 }

@@ -2,7 +2,9 @@
 
 import { DateTime } from "luxon";
 import { useEffect, useMemo, useState } from "react";
+import { getBrowserTimeZone } from "@/components/calendar/tz-utils";
 import { ButtonGroup, type ButtonGroupItem } from "@/components/ui/button-group";
+import { DurationPicker } from "@/components/ui/duration-picker";
 import { Field } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import {
@@ -13,32 +15,14 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { TextInput } from "@/components/ui/text-input";
+import { HelpTip } from "@/components/ui/tooltip";
 import { Typography } from "@/components/ui/typography";
 import { useTranslation } from "@/hooks/useTranslation";
 import { groupsApi, type MeetingPatchData, meetingsApi, roomApi } from "@/lib/api-client";
 import type { Group, GroupMember } from "@/types/group";
-import type { AccessPolicy, EntryPolicy, Meeting } from "@/types/meeting";
+import type { AccessPolicy, Meeting } from "@/types/meeting";
 
 type MemberWithInfo = GroupMember & { userName: string; userEmail: string };
-
-function browserTimezone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  } catch {
-    return "UTC";
-  }
-}
-
-function timezoneList(): string[] {
-  try {
-    if (typeof Intl.supportedValuesOf === "function") {
-      return Intl.supportedValuesOf("timeZone");
-    }
-  } catch {
-    // fall through to the single-entry fallback below
-  }
-  return [browserTimezone()];
-}
 
 /** Combine a `yyyy-MM-dd` date + `HH:mm` time, interpreted as wall-clock time in `zone`,
  *  into a UTC ISO instant. Returns null if the inputs don't parse. */
@@ -124,15 +108,13 @@ function CreateMeetingModalContent({
   const [groupLabel, setGroupLabel] = useState<string | null>(null);
 
   const [accessPolicy, setAccessPolicy] = useState<AccessPolicy>("signed_in");
-  const [entryPolicy, setEntryPolicy] = useState<EntryPolicy>("after_host");
   const [requiresApproval, setRequiresApproval] = useState(false);
 
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
   const [scheduleDate, setScheduleDate] = useState("");
   const [scheduleStartTime, setScheduleStartTime] = useState("");
-  const [scheduleEndTime, setScheduleEndTime] = useState("");
-  const [scheduleTimezone, setScheduleTimezone] = useState(() => browserTimezone());
-  const [timezones] = useState(() => timezoneList());
+  const [scheduleDurationMinutes, setScheduleDurationMinutes] = useState(60);
+  const browserZone = useMemo(() => getBrowserTimeZone(), []);
 
   const [members, setMembers] = useState<MemberWithInfo[]>([]);
   const [membersLoading, setMembersLoading] = useState(false);
@@ -179,19 +161,16 @@ function CreateMeetingModalContent({
         setOriginal(m);
         setMeetingName(m.name);
         setAccessPolicy(m.accessPolicy);
-        setEntryPolicy(m.entryPolicy);
         setRequiresApproval(m.requiresApproval);
         setParticipantIds(m.participantUserIds ?? []);
         if (m.scheduledStart) {
-          const zone = m.scheduleTimezone || browserTimezone();
-          const start = isoToParts(m.scheduledStart, zone);
+          // Always shown in the browser's current zone, regardless of which zone the
+          // meeting was originally scheduled in.
+          const start = isoToParts(m.scheduledStart, browserZone);
           setScheduleEnabled(true);
           setScheduleDate(start.date);
           setScheduleStartTime(start.time);
-          setScheduleTimezone(zone);
-          if (m.scheduledEnd) {
-            setScheduleEndTime(isoToParts(m.scheduledEnd, zone).time);
-          }
+          setScheduleDurationMinutes(m.scheduledDurationMinutes ?? 60);
         }
       })
       .catch((e) => {
@@ -205,7 +184,7 @@ function CreateMeetingModalContent({
     return () => {
       cancelled = true;
     };
-  }, [isEdit, editMeetingId, t]);
+  }, [isEdit, editMeetingId, t, browserZone]);
 
   // Edit mode: resolve the (fixed) group's name for display.
   useEffect(() => {
@@ -273,31 +252,23 @@ function CreateMeetingModalContent({
     );
   };
 
-  const scheduleConfigured = scheduleEnabled && !!scheduleDate && !!scheduleStartTime;
   const showNoParticipantsWarning = accessPolicy === "assigned" && participantIds.length === 0;
 
-  /** Validates and resolves the schedule inputs into ISO instants. Returns undefined (with
-   *  an error already set) if the inputs are invalid; null values mean "not scheduled". */
-  function resolveSchedule(): { start: string | null; end: string | null } | undefined {
-    if (!scheduleEnabled) return { start: null, end: null };
+  /** Validates and resolves the schedule inputs into a UTC start instant, always interpreted
+   *  in the browser's current timezone. Returns undefined (with an error already set) if the
+   *  inputs are invalid; a null start means "not scheduled". */
+  function resolveSchedule(): { start: string | null } | undefined {
+    if (!scheduleEnabled) return { start: null };
     if (!scheduleDate || !scheduleStartTime) {
       setError(t("createMeeting.scheduleIncomplete"));
       return undefined;
     }
-    const start = combineToISO(scheduleDate, scheduleStartTime, scheduleTimezone);
+    const start = combineToISO(scheduleDate, scheduleStartTime, browserZone);
     if (!start) {
       setError(t("createMeeting.scheduleIncomplete"));
       return undefined;
     }
-    let end: string | null = null;
-    if (scheduleEndTime) {
-      end = combineToISO(scheduleDate, scheduleEndTime, scheduleTimezone);
-      if (end && new Date(end).getTime() < new Date(start).getTime()) {
-        setError(t("createMeeting.scheduleEndBeforeStart"));
-        return undefined;
-      }
-    }
-    return { start, end };
+    return { start };
   }
 
   const handleCreate = async () => {
@@ -311,11 +282,10 @@ function CreateMeetingModalContent({
         displayName: meetingName.trim(),
         groupId,
         accessPolicy,
-        entryPolicy,
         requiresApproval,
         scheduledStart: schedule.start ?? undefined,
-        scheduledEnd: schedule.end ?? undefined,
-        scheduleTimezone: schedule.start ? scheduleTimezone : undefined,
+        scheduledDurationMinutes: schedule.start ? scheduleDurationMinutes : undefined,
+        scheduleTimezone: schedule.start ? browserZone : undefined,
         participantUserIds: accessPolicy === "assigned" ? participantIds : undefined,
       });
       onCreated?.(data.meetingId);
@@ -337,13 +307,20 @@ function CreateMeetingModalContent({
       const patch: MeetingPatchData = {};
       if (meetingName.trim() !== original.name) patch.name = meetingName.trim();
       if (accessPolicy !== original.accessPolicy) patch.accessPolicy = accessPolicy;
-      if (entryPolicy !== original.entryPolicy) patch.entryPolicy = entryPolicy;
       if (requiresApproval !== original.requiresApproval) patch.requiresApproval = requiresApproval;
 
-      if (schedule.start !== original.scheduledStart) patch.scheduledStart = schedule.start;
-      if (schedule.end !== (original.scheduledEnd ?? null)) patch.scheduledEnd = schedule.end;
-      if (schedule.start && scheduleTimezone !== original.scheduleTimezone) {
-        patch.scheduleTimezone = scheduleTimezone;
+      if (schedule.start !== original.scheduledStart) {
+        patch.scheduledStart = schedule.start;
+        // Only re-anchor the stored zone when the schedule instant itself is
+        // newly enabled or actually changed by this edit — combineToISO round-
+        // trips isoToParts exactly when the date/time inputs are untouched, so
+        // an unrelated edit (e.g. renaming the meeting from another timezone)
+        // leaves schedule.start === original.scheduledStart and never reaches
+        // here, keeping the originally-stored zone intact.
+        if (schedule.start) patch.scheduleTimezone = browserZone;
+      }
+      if (schedule.start && scheduleDurationMinutes !== (original.scheduledDurationMinutes ?? 60)) {
+        patch.scheduledDurationMinutes = scheduleDurationMinutes;
       }
 
       if (accessPolicy === "assigned") {
@@ -401,10 +378,10 @@ function CreateMeetingModalContent({
             style={{
               padding: "8px 12px",
               marginBottom: 16,
-              background: "rgba(239,68,68,0.08)",
-              border: "1px solid rgba(239,68,68,0.2)",
+              background: "var(--status-error-bg)",
+              border: "1px solid var(--status-error-border)",
               borderRadius: "var(--radius-md)",
-              color: "#f87171",
+              color: "var(--status-error-fg)",
               fontSize: "0.82rem",
             }}
           >
@@ -476,7 +453,18 @@ function CreateMeetingModalContent({
               </Field>
             )}
 
-            <Field label={t("createMeeting.accessPolicyLabel")} style={{ marginBottom: 16 }}>
+            <Field
+              label={
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  {t("createMeeting.accessPolicyLabel")}
+                  <HelpTip
+                    label={t("createMeeting.accessPolicyLabel")}
+                    content={t("createMeeting.accessPolicyHelp")}
+                  />
+                </span>
+              }
+              style={{ marginBottom: 16 }}
+            >
               <Select
                 value={accessPolicy}
                 onValueChange={(v) => setAccessPolicy(v as AccessPolicy)}
@@ -578,29 +566,6 @@ function CreateMeetingModalContent({
               </Field>
             )}
 
-            <Field
-              label={t("createMeeting.entryPolicyLabel")}
-              hint={
-                !scheduleConfigured && entryPolicy === "at_start"
-                  ? t("createMeeting.entryPolicyNeedsScheduleHint")
-                  : t("createMeeting.entryPolicyHint")
-              }
-              style={{ marginBottom: 16 }}
-            >
-              <Select value={entryPolicy} onValueChange={(v) => setEntryPolicy(v as EntryPolicy)}>
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="after_host">
-                    {t("createMeeting.entryPolicyAfterHost")}
-                  </SelectItem>
-                  <SelectItem value="at_start">{t("createMeeting.entryPolicyAtStart")}</SelectItem>
-                  <SelectItem value="anytime">{t("createMeeting.entryPolicyAnytime")}</SelectItem>
-                </SelectContent>
-              </Select>
-            </Field>
-
             <label
               htmlFor="create-meeting-approval"
               style={{
@@ -621,6 +586,10 @@ function CreateMeetingModalContent({
               <Typography as="span" variant="bodySm" tone="secondary">
                 {t("createMeeting.requiresApprovalLabel")}
               </Typography>
+              <HelpTip
+                label={t("createMeeting.requiresApprovalLabel")}
+                content={t("createMeeting.requiresApprovalHelp")}
+              />
             </label>
 
             <label
@@ -643,6 +612,10 @@ function CreateMeetingModalContent({
               <Typography as="span" variant="bodySm" tone="secondary">
                 {t("createMeeting.scheduleToggleLabel")}
               </Typography>
+              <HelpTip
+                label={t("createMeeting.scheduleToggleLabel")}
+                content={t("createMeeting.scheduleToggleHelp")}
+              />
             </label>
 
             {scheduleEnabled && (
@@ -680,31 +653,26 @@ function CreateMeetingModalContent({
                       style={{ width: "100%", fontSize: "0.82rem" }}
                     />
                   </Field>
-                  <Field
-                    label={t("createMeeting.scheduleEndTimeLabel")}
-                    style={{ flex: "1 1 110px", minWidth: 0 }}
-                  >
-                    <TextInput
-                      type="time"
-                      value={scheduleEndTime}
-                      onChange={(e) => setScheduleEndTime(e.target.value)}
-                      style={{ width: "100%", fontSize: "0.82rem" }}
-                    />
-                  </Field>
                 </div>
-                <Field label={t("createMeeting.scheduleTimezoneLabel")}>
-                  <Select value={scheduleTimezone} onValueChange={setScheduleTimezone}>
-                    <SelectTrigger className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {timezones.map((tz) => (
-                        <SelectItem key={tz} value={tz}>
-                          {tz}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                <Field
+                  label={
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      {t("createMeeting.durationLabel")}
+                      <HelpTip
+                        label={t("createMeeting.durationLabel")}
+                        content={t("createMeeting.durationHelp")}
+                      />
+                    </span>
+                  }
+                >
+                  <DurationPicker
+                    id="create-meeting-duration"
+                    value={scheduleDurationMinutes}
+                    onChange={setScheduleDurationMinutes}
+                    customLabel={t("duration.custom")}
+                    ariaLabel={t("duration.ariaLabel")}
+                    units={{ minute: t("duration.unitMinute"), hour: t("duration.unitHour") }}
+                  />
                 </Field>
               </div>
             )}

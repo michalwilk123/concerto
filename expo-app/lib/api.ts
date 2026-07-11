@@ -28,7 +28,7 @@ export async function fetchWithAuth(path: string, options: RequestInit = {}): Pr
   };
 
   if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
+    headers.Authorization = `Bearer ${token}`;
   }
 
   const url = `${BASE_URL}${path}`;
@@ -49,6 +49,21 @@ export async function fetchWithAuth(path: string, options: RequestInit = {}): Pr
   }
 }
 
+/** Thrown by apiFetch on a non-2xx response. `body` is the parsed JSON error
+ *  payload (when present) so callers that need to branch on a structured
+ *  error — e.g. the meeting join endpoint's 410 `{status:"meeting_ended"}` —
+ *  don't have to parse the message string. */
+export class ApiError extends Error {
+  status: number;
+  body: unknown;
+  constructor(message: string, status: number, body: unknown) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.body = body;
+  }
+}
+
 async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetchWithAuth(path, options);
   if (!res.ok) {
@@ -64,7 +79,7 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
       status: res.status,
       body,
     });
-    throw new Error(`${message} (${res.status})`);
+    throw new ApiError(`${message} (${res.status})`, res.status, body);
   }
   return res.json();
 }

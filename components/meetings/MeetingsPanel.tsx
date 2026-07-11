@@ -7,6 +7,7 @@ import { MANAGE_TABLE_MAX_WIDTH, MANAGE_TABLE_MIN_WIDTH } from "@/components/man
 import { Button } from "@/components/ui/button";
 import { ButtonGroup, type ButtonGroupItem } from "@/components/ui/button-group";
 import { DataTableShell } from "@/components/ui/data-table-shell";
+import { formatDurationMinutes } from "@/components/ui/duration-picker";
 import { EmptyState } from "@/components/ui/empty-state";
 import { EntityGridRow } from "@/components/ui/entity-list-row";
 import { LoadingState } from "@/components/ui/loading-state";
@@ -68,10 +69,14 @@ function ScheduledCell({ meeting, t }: { meeting: Meeting; t: (key: string) => s
   }
   const viewerZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const showZone = meeting.scheduleTimezone && meeting.scheduleTimezone !== viewerZone;
+  const duration = formatDurationMinutes(meeting.scheduledDurationMinutes ?? 60, {
+    minute: t("duration.unitMinute"),
+    hour: t("duration.unitHour"),
+  });
   return (
     <div style={{ minWidth: 0 }}>
       <Typography variant="meta" tone="secondary" style={{ display: "block" }}>
-        {formatDate(meeting.scheduledStart)}
+        {formatDate(meeting.scheduledStart)} · {duration}
       </Typography>
       {showZone && (
         <Typography variant="tiny" tone="tertiary" truncate style={{ display: "block" }}>

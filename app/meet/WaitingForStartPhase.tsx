@@ -7,6 +7,12 @@ import { useTranslation } from "@/hooks/useTranslation";
 
 interface WaitingForStartPhaseProps {
   scheduledStart: string | null;
+  /** Role-appropriate time this caller may actually join (5 minutes before
+   *  scheduledStart for teachers/admins, scheduledStart itself for members).
+   *  Falls back to scheduledStart when absent (e.g. before the first status
+   *  round-trip has resolved it). Drives the countdown; scheduledStart alone
+   *  still drives the "scheduled for" display text below. */
+  opensAt?: string | null;
   onBack: () => void;
 }
 
@@ -60,11 +66,18 @@ function CountdownUnit({ value, label }: { value: number; label: string }) {
 
 export default function WaitingForStartPhase({
   scheduledStart,
+  opensAt,
   onBack,
 }: WaitingForStartPhaseProps) {
   const { t } = useTranslation();
+  // The countdown always targets the caller's own role-appropriate open time
+  // (opensAt) — for teachers/admins that's 5 minutes before scheduledStart, so
+  // their countdown reaching zero means "you may enter now to test mic/camera",
+  // not "the meeting has started". Falls back to scheduledStart if opensAt
+  // hasn't arrived yet.
+  const target = opensAt ?? scheduledStart ?? null;
   const [countdown, setCountdown] = useState<Countdown | null>(() =>
-    scheduledStart ? countdownTo(scheduledStart) : null,
+    target ? countdownTo(target) : null,
   );
 
   // Tick the countdown every second. The actual phase transition is driven by the
@@ -72,16 +85,16 @@ export default function WaitingForStartPhase({
   // stops being waiting_for_start it re-runs the full join flow — so this effect is
   // purely visual and can safely show "starting now" while the last poll settles.
   useEffect(() => {
-    if (!scheduledStart) {
+    if (!target) {
       setCountdown(null);
       return;
     }
-    setCountdown(countdownTo(scheduledStart));
+    setCountdown(countdownTo(target));
     const interval = setInterval(() => {
-      setCountdown(countdownTo(scheduledStart));
+      setCountdown(countdownTo(target));
     }, 1000);
     return () => clearInterval(interval);
-  }, [scheduledStart]);
+  }, [target]);
 
   // Viewer-local formatting, including the local timezone's short name so it's clear
   // which clock the time refers to.
@@ -153,7 +166,7 @@ export default function WaitingForStartPhase({
               : t("room.waitingForStart.message")}
           </p>
 
-          {scheduledStart &&
+          {target &&
             (countdown ? (
               <div style={{ margin: "0 0 var(--space-xl)" }}>
                 <div
@@ -200,6 +213,16 @@ export default function WaitingForStartPhase({
                 {t("room.waitingForStart.startingNow")}
               </p>
             ))}
+
+          <p
+            style={{
+              color: "var(--text-tertiary)",
+              margin: "0 0 var(--space-xl)",
+              fontSize: "0.78rem",
+            }}
+          >
+            {t("room.waitingForStart.earlyJoinHint")}
+          </p>
 
           <InlineButton
             variant="secondary"

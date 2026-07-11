@@ -3,11 +3,15 @@ import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { meeting } from "@/db/schema";
 import { requireGroupMember } from "@/lib/auth-helpers";
-import { clampWindow, getExpandedGroupEvents } from "@/lib/services/calendar-service";
+import {
+  clampWindow,
+  DEFAULT_EVENT_COLOR,
+  getExpandedGroupEvents,
+} from "@/lib/services/calendar-service";
 
 // Default duration used to display a scheduled meeting on the calendar when
-// it has no explicit scheduledEnd.
-const DEFAULT_MEETING_DISPLAY_DURATION_MS = 60 * 60 * 1000;
+// it has no explicit scheduledDurationMinutes.
+const DEFAULT_MEETING_DISPLAY_DURATION_MINUTES = 60;
 
 export async function GET(request: NextRequest) {
   const groupId = request.nextUrl.searchParams.get("groupId");
@@ -53,26 +57,27 @@ export async function GET(request: NextRequest) {
     const meetingOccurrences = scheduledMeetings
       .map((m) => {
         const start = m.scheduledStart as Date;
-        const end =
-          m.scheduledEnd ?? new Date(start.getTime() + DEFAULT_MEETING_DISPLAY_DURATION_MS);
+        const durationMinutes =
+          m.scheduledDurationMinutes ?? DEFAULT_MEETING_DISPLAY_DURATION_MINUTES;
+        const end = new Date(start.getTime() + durationMinutes * 60_000);
         return {
           eventId: m.id,
           occurrenceStart: start,
           start,
           end,
+          durationMinutes,
+          color: DEFAULT_EVENT_COLOR,
           title: m.name,
           description: null,
           type: "meeting",
           location: null,
           externalLink: null,
           meetingId: m.id,
-          isAllDay: false,
           isRecurring: false,
           timezone: m.scheduleTimezone,
           groupId: m.groupId,
           source: "meeting" as const,
           accessPolicy: m.accessPolicy,
-          entryPolicy: m.entryPolicy,
           requiresApproval: m.requiresApproval,
         };
       })

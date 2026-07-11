@@ -3,7 +3,7 @@ import type { AudioListItem } from "@/types/audio";
 import type { ChatMessage, CreateChatMessageParams, ToggleReactionParams } from "@/types/chat";
 import type { FileWithUrl, FolderDoc } from "@/types/files";
 import type { Group, GroupMember } from "@/types/group";
-import type { AccessPolicy, EntryPolicy, Meeting } from "@/types/meeting";
+import type { AccessPolicy, Meeting } from "@/types/meeting";
 import type { Recording } from "@/types/recording";
 import type { Role } from "@/types/room";
 
@@ -12,23 +12,22 @@ export interface CreateRoomParams {
   displayName: string;
   groupId: string;
   accessPolicy?: AccessPolicy;
-  entryPolicy?: EntryPolicy;
   requiresApproval?: boolean;
   scheduledStart?: string;
-  scheduledEnd?: string;
+  scheduledDurationMinutes?: number;
   scheduleTimezone?: string;
   participantUserIds?: string[];
 }
 
 // Fields a teacher may PATCH on an existing meeting. undefined = leave unchanged;
 // null (on the schedule fields) = clear. Mirrors app/api/meetings/[id]/route.ts's PATCH body.
+// Clearing scheduledStart (null) also clears scheduledDurationMinutes/scheduleTimezone.
 export interface MeetingPatchData {
   name?: string;
   accessPolicy?: AccessPolicy;
-  entryPolicy?: EntryPolicy;
   requiresApproval?: boolean;
   scheduledStart?: string | null;
-  scheduledEnd?: string | null;
+  scheduledDurationMinutes?: number | null;
   scheduleTimezone?: string | null;
   participantUserIds?: string[];
 }
@@ -48,6 +47,7 @@ export type JoinStatus =
   | "waiting_for_host"
   | "waiting_for_approval"
   | "waiting_for_start"
+  | "meeting_ended"
   | "approved"
   | "rejected"
   | "host_present";
@@ -57,7 +57,12 @@ export interface JoinRoomResponse {
   token?: string;
   role?: Role;
   groupId?: string;
+  /** Present with status "waiting_for_start": the meeting's scheduled start. */
   scheduledStart?: string;
+  /** Present with status "waiting_for_start": the role-appropriate time this
+   * caller may actually join (scheduledStart for members/guests, 5 minutes
+   * earlier for teachers/admins) — use this for the countdown, not scheduledStart. */
+  opensAt?: string;
   /**
    * Signed per-join in-meeting participant token (join/guest-join responses,
    * and the /api/room/status "approved" branch for waiting-room admits).
@@ -79,6 +84,19 @@ export interface WaitingParticipant {
 export interface KickParams {
   meetingId: string;
   targetIdentity: string;
+}
+
+/**
+ * app/api/room/waiting/approve's response body. Normally just `{ success:
+ * true }`, but the meeting may have ended (scheduled window passed, no
+ * teacher connected) between the student joining the waiting room and the
+ * teacher clicking approve — that case is a 200 with `status:
+ * "meeting_ended"` instead of a plain error (see F6/F7), so the caller can
+ * branch on `status` the same way it would for any other join outcome.
+ */
+export interface ApproveParticipantResponse {
+  success?: boolean;
+  status?: "meeting_ended";
 }
 
 // API Client
@@ -173,7 +191,10 @@ export const roomApi = {
     return response.json();
   },
 
-  async approveParticipant(params: { meetingId: string; participantId: string }): Promise<void> {
+  async approveParticipant(params: {
+    meetingId: string;
+    participantId: string;
+  }): Promise<ApproveParticipantResponse> {
     const response = await fetch("/api/room/waiting/approve", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -184,6 +205,8 @@ export const roomApi = {
       const error = await response.json();
       throw new Error(error.error || "Failed to approve participant");
     }
+
+    return response.json();
   },
 
   async rejectParticipant(params: { meetingId: string; participantId: string }): Promise<void> {

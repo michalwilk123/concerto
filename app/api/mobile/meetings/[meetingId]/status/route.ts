@@ -1,8 +1,10 @@
-import { eq } from "drizzle-orm";
 import { type NextRequest, NextResponse } from "next/server";
-import { db } from "@/db";
-import { meeting } from "@/db/schema";
-import { getOrRestoreRoom } from "@/lib/api-helpers";
+import {
+  buildMeetingGateActor,
+  determineRoleAndMembership,
+  evaluateMeetingSchedulingGate,
+  getOrRestoreRoom,
+} from "@/lib/api-helpers";
 import { requireAuth } from "@/lib/auth-helpers";
 import { rooms } from "@/lib/room-store";
 import { getSessionFromRequest } from "../../../auth";
@@ -53,23 +55,42 @@ export async function POST(
     return NextResponse.json({ status: "waiting_for_approval" });
   }
 
-  // Scheduled-start gate: a cheap read of the meeting row's entryPolicy/
-  // scheduledStart. Lets clients poll this lightweight endpoint instead of
-  // re-hitting the full join flow every tick while waiting for the start time.
-  const [meetingRow] = await db
-    .select({ entryPolicy: meeting.entryPolicy, scheduledStart: meeting.scheduledStart })
-    .from(meeting)
-    .where(eq(meeting.id, meetingId))
-    .limit(1);
-  if (
-    meetingRow?.entryPolicy === "at_start" &&
-    meetingRow.scheduledStart &&
-    Date.now() < meetingRow.scheduledStart.getTime()
-  ) {
-    return NextResponse.json({
-      status: "waiting_for_start",
-      scheduledStart: meetingRow.scheduledStart.toISOString(),
+  // Scheduled-timing gate: evaluated through the same pure gate
+  // `joinMeeting()` uses, reading scheduling off the room cache (see Room's
+  // doc comment) instead of re-selecting it from the DB. Lets clients poll
+  // this lightweight endpoint instead of re-hitting the full join flow every
+  // tick while waiting for the start time (or after the meeting has ended).
+  if (currentRoom.scheduledStart) {
+    const { role, isGroupMember } = await determineRoleAndMembership(
+      currentRoom.groupId,
+      session.user.id,
+      session.user.role,
+    );
+    const actor = await buildMeetingGateActor({
+      groupId: currentRoom.groupId,
+      meetingId,
+      userId: session.user.id,
+      role,
+      precomputed: { isGroupMember },
     });
+
+    const gate = await evaluateMeetingSchedulingGate({
+      meetingId,
+      room: currentRoom,
+      actor,
+      now: new Date(),
+    });
+
+    if (gate && !gate.allowed && gate.reason === "waiting_for_start") {
+      return NextResponse.json({
+        status: "waiting_for_start",
+        scheduledStart: gate.scheduledStart.toISOString(),
+        opensAt: gate.opensAt.toISOString(),
+      });
+    }
+    if (gate && !gate.allowed && gate.reason === "meeting_ended") {
+      return NextResponse.json({ status: "meeting_ended" });
+    }
   }
 
   // Not in waiting room — check if host is present

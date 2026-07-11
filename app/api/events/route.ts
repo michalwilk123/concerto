@@ -1,10 +1,13 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { requireAdmin, requireGroupTeacher } from "@/lib/auth-helpers";
+import { requireGroupTeacher } from "@/lib/auth-helpers";
 import {
   createEvent,
+  DEFAULT_EVENT_COLOR,
+  isValidEventColor,
   isValidEventType,
   isValidTimezone,
-  normalizeAllDayRange,
+  MAX_DURATION_MINUTES,
+  MIN_DURATION_MINUTES,
   parseAndValidateRRule,
 } from "@/lib/services/calendar-service";
 
@@ -18,10 +21,10 @@ export async function POST(request: NextRequest) {
     title,
     description,
     type,
-    groupId = null,
-    isAllDay = false,
+    groupId,
     start,
-    end,
+    durationMinutes,
+    color,
     timezone,
     rrule,
     location,
@@ -35,14 +38,33 @@ export async function POST(request: NextRequest) {
   if (typeof type !== "string" || !isValidEventType(type)) {
     return NextResponse.json({ error: "Invalid event type" }, { status: 400 });
   }
-  if (groupId !== null && typeof groupId !== "string") {
-    return NextResponse.json({ error: "groupId must be a string or null" }, { status: 400 });
+  // General (platform-wide) events are gone — every event must belong to a group.
+  if (typeof groupId !== "string" || !groupId) {
+    return NextResponse.json({ error: "groupId is required" }, { status: 400 });
   }
-  if (typeof start !== "string" || typeof end !== "string") {
-    return NextResponse.json({ error: "start and end are required" }, { status: 400 });
+  if (typeof start !== "string") {
+    return NextResponse.json({ error: "start is required" }, { status: 400 });
   }
   if (typeof timezone !== "string" || !isValidTimezone(timezone)) {
     return NextResponse.json({ error: "Invalid timezone" }, { status: 400 });
+  }
+  const resolvedDurationMinutes = durationMinutes === undefined ? 60 : durationMinutes;
+  if (
+    typeof resolvedDurationMinutes !== "number" ||
+    !Number.isInteger(resolvedDurationMinutes) ||
+    resolvedDurationMinutes < MIN_DURATION_MINUTES ||
+    resolvedDurationMinutes > MAX_DURATION_MINUTES
+  ) {
+    return NextResponse.json(
+      {
+        error: `durationMinutes must be an integer between ${MIN_DURATION_MINUTES} and ${MAX_DURATION_MINUTES}`,
+      },
+      { status: 400 },
+    );
+  }
+  const resolvedColor = color === undefined ? DEFAULT_EVENT_COLOR : color;
+  if (typeof resolvedColor !== "string" || !isValidEventColor(resolvedColor)) {
+    return NextResponse.json({ error: "Invalid color" }, { status: 400 });
   }
   if (rrule !== undefined && rrule !== null) {
     if (typeof rrule !== "string") {
@@ -56,30 +78,12 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  // Permission: platform-wide (general) events require a global admin;
-  // group events require at least a teacher of that group.
-  const { error, session } =
-    groupId === null ? await requireAdmin() : await requireGroupTeacher(groupId);
+  const { error, session } = await requireGroupTeacher(groupId);
   if (error) return error;
 
-  let startAt: Date;
-  let endAt: Date;
-  try {
-    if (isAllDay) {
-      ({ startAt, endAt } = normalizeAllDayRange(start, end, timezone));
-    } else {
-      startAt = new Date(start);
-      endAt = new Date(end);
-      if (Number.isNaN(startAt.getTime()) || Number.isNaN(endAt.getTime())) {
-        throw new Error("start/end must be valid ISO date strings");
-      }
-      if (endAt.getTime() < startAt.getTime()) {
-        throw new Error("end must not be before start");
-      }
-    }
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ error: message }, { status: 400 });
+  const startAt = new Date(start);
+  if (Number.isNaN(startAt.getTime())) {
+    return NextResponse.json({ error: "start must be a valid ISO date string" }, { status: 400 });
   }
 
   try {
@@ -91,9 +95,9 @@ export async function POST(request: NextRequest) {
       location: typeof location === "string" ? location : null,
       externalLink: typeof externalLink === "string" ? externalLink : null,
       meetingId: typeof meetingId === "string" ? meetingId : null,
-      isAllDay: Boolean(isAllDay),
       startAt,
-      endAt,
+      durationMinutes: resolvedDurationMinutes,
+      color: resolvedColor,
       timezone,
       rrule: typeof rrule === "string" ? rrule : null,
       createdById: session?.user.id ?? null,

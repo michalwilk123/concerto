@@ -126,10 +126,8 @@ export const meeting = pgTable(
     requiresApproval: boolean("requires_approval").notNull().default(false),
     // 'link' | 'signed_in' | 'assigned'
     accessPolicy: text("access_policy").notNull().default("signed_in"),
-    // 'after_host' | 'at_start' | 'anytime'
-    entryPolicy: text("entry_policy").notNull().default("after_host"),
     scheduledStart: timestamp("scheduled_start"),
-    scheduledEnd: timestamp("scheduled_end"),
+    scheduledDurationMinutes: integer("scheduled_duration_minutes"),
     scheduleTimezone: text("schedule_timezone"),
     // Links a meeting to its group-namespace folder under Repertoires/<meeting
     // name>, created lazily on first file/folder operation from the meeting
@@ -143,6 +141,10 @@ export const meeting = pgTable(
   (table) => [
     index("meeting_group_idx").on(table.groupId),
     index("meeting_files_folder_idx").on(table.filesFolderId),
+    check(
+      "meeting_scheduled_duration_minutes_check",
+      sql`${table.scheduledDurationMinutes} is null or (${table.scheduledDurationMinutes} > 0 and ${table.scheduledDurationMinutes} <= 1440)`,
+    ),
   ],
 );
 
@@ -177,8 +179,9 @@ export const calendarEvent = pgTable(
   "calendar_event",
   {
     id: text("id").primaryKey(),
-    // null = general platform-wide event
-    groupId: text("group_id").references(() => group.id, { onDelete: "cascade" }),
+    groupId: text("group_id")
+      .notNull()
+      .references(() => group.id, { onDelete: "cascade" }),
     title: text("title").notNull(),
     description: text("description"),
     // mobility | transnational_meeting | workshop | rehearsal | local_workshop | concert | milestone | preparation | other
@@ -186,11 +189,13 @@ export const calendarEvent = pgTable(
     location: text("location"),
     externalLink: text("external_link"),
     meetingId: text("meeting_id").references(() => meeting.id, { onDelete: "set null" }),
-    isAllDay: boolean("is_all_day").notNull().default(false),
     // UTC instant of the FIRST occurrence start
     startAt: timestamp("start_at").notNull(),
-    // UTC instant of the FIRST occurrence end (>= startAt, multi-day allowed)
-    endAt: timestamp("end_at").notNull(),
+    // Length of every occurrence, in minutes. Informational only for plain
+    // events; the feed's derived `end` = start + durationMinutes.
+    durationMinutes: integer("duration_minutes").notNull().default(60),
+    // Preset color key — see the allowed-set validation in calendar-service.ts.
+    color: text("color").notNull().default("violet"),
     // IANA zone
     timezone: text("timezone").notNull(),
     // RRULE string, no DTSTART inside — DTSTART is derived from startAt+timezone
@@ -199,7 +204,13 @@ export const calendarEvent = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
-  (table) => [index("calendar_event_group_idx").on(table.groupId)],
+  (table) => [
+    index("calendar_event_group_idx").on(table.groupId),
+    check(
+      "calendar_event_duration_minutes_check",
+      sql`${table.durationMinutes} >= 15 and ${table.durationMinutes} <= 1440`,
+    ),
+  ],
 );
 
 export const calendarEventException = pgTable(
@@ -213,7 +224,7 @@ export const calendarEventException = pgTable(
     occurrenceStart: timestamp("occurrence_start").notNull(),
     isCancelled: boolean("is_cancelled").notNull().default(false),
     newStartAt: timestamp("new_start_at"),
-    newEndAt: timestamp("new_end_at"),
+    newDurationMinutes: integer("new_duration_minutes"),
     newTitle: text("new_title"),
     newDescription: text("new_description"),
     newLocation: text("new_location"),
@@ -223,6 +234,10 @@ export const calendarEventException = pgTable(
     uniqueIndex("calendar_event_exception_event_occurrence_uq").on(
       table.eventId,
       table.occurrenceStart,
+    ),
+    check(
+      "calendar_event_exception_new_duration_minutes_check",
+      sql`${table.newDurationMinutes} is null or (${table.newDurationMinutes} >= 15 and ${table.newDurationMinutes} <= 1440)`,
     ),
   ],
 );
@@ -412,7 +427,10 @@ export const operationalError = pgTable(
       table.lastSeenAt.desc(),
     ),
     index("operational_error_audio_idx").on(table.audioId, table.lastSeenAt.desc()),
-    check("operational_error_severity_check", sql`${table.severity} in ('warning','error','fatal')`),
+    check(
+      "operational_error_severity_check",
+      sql`${table.severity} in ('warning','error','fatal')`,
+    ),
   ],
 );
 

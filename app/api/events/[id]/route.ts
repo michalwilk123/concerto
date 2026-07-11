@@ -2,18 +2,15 @@ import { eq } from "drizzle-orm";
 import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { calendarEvent } from "@/db/schema";
-import {
-  requireAdmin,
-  requireAuth,
-  requireGroupMember,
-  requireGroupTeacher,
-} from "@/lib/auth-helpers";
+import { requireGroupMember, requireGroupTeacher } from "@/lib/auth-helpers";
 import {
   deleteEventOccurrence,
   type EditScope,
+  isValidEventColor,
   isValidEventType,
   isValidTimezone,
-  normalizeAllDayRange,
+  MAX_DURATION_MINUTES,
+  MIN_DURATION_MINUTES,
   parseAndValidateRRule,
   type UpdateEventFields,
   updateEventOccurrence,
@@ -26,10 +23,10 @@ async function loadEventOr404(id: string) {
   return row ?? null;
 }
 
-// Platform-wide (general) events require a global admin; group events
-// require at least a teacher of that group — mirrors the create rule.
-async function requireEventWriteAccess(groupId: string | null) {
-  return groupId === null ? requireAdmin() : requireGroupTeacher(groupId);
+// Every event belongs to a group — writes require at least a teacher of
+// that group, mirroring the create rule.
+async function requireEventWriteAccess(groupId: string) {
+  return requireGroupTeacher(groupId);
 }
 
 function parseScopeAndOccurrenceStart(
@@ -79,13 +76,10 @@ function parseScopeAndOccurrenceStart(
   return { error: null, scope, occurrenceStart };
 }
 
-// Read access mirrors the calendar feed (GET /api/calendar): group events
-// require membership of their own group; general (groupId null) events have
-// no single group to check membership against, so any signed-in user may
-// read them (matching how the feed exposes general events to every group's
-// members transitively). Used by the edit form to pre-fill the full event
-// (incl. rrule/timezone) when editing a recurring series — the feed never
-// exposes the raw rrule string.
+// Read access mirrors the calendar feed (GET /api/calendar): requires
+// membership of the event's own group. Used by the edit form to pre-fill the
+// full event (incl. rrule/timezone) when editing a recurring series — the
+// feed never exposes the raw rrule string.
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
 
@@ -94,8 +88,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     return NextResponse.json({ error: "Calendar event not found" }, { status: 404 });
   }
 
-  const { error } =
-    row.groupId === null ? await requireAuth() : await requireGroupMember(row.groupId);
+  const { error } = await requireGroupMember(row.groupId);
   if (error) return error;
 
   return NextResponse.json(row);
@@ -168,45 +161,38 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       fields.rrule = null;
     }
   }
-  if (typeof body.isAllDay === "boolean") {
-    fields.isAllDay = body.isAllDay;
+  if (body.color !== undefined) {
+    if (typeof body.color !== "string" || !isValidEventColor(body.color)) {
+      return NextResponse.json({ error: "Invalid color" }, { status: 400 });
+    }
+    fields.color = body.color;
   }
-
-  const hasStart = body.start !== undefined;
-  const hasEnd = body.end !== undefined;
-  if (hasStart !== hasEnd) {
-    return NextResponse.json({ error: "start and end must be provided together" }, { status: 400 });
-  }
-  if (hasStart && hasEnd) {
-    if (typeof body.start !== "string" || typeof body.end !== "string") {
+  if (body.durationMinutes !== undefined) {
+    if (
+      typeof body.durationMinutes !== "number" ||
+      !Number.isInteger(body.durationMinutes) ||
+      body.durationMinutes < MIN_DURATION_MINUTES ||
+      body.durationMinutes > MAX_DURATION_MINUTES
+    ) {
       return NextResponse.json(
-        { error: "start and end must be ISO date strings" },
+        {
+          error: `durationMinutes must be an integer between ${MIN_DURATION_MINUTES} and ${MAX_DURATION_MINUTES}`,
+        },
         { status: 400 },
       );
     }
-    const effectiveIsAllDay = fields.isAllDay ?? row.isAllDay;
-    const effectiveTimezone = fields.timezone ?? row.timezone;
-    try {
-      if (effectiveIsAllDay) {
-        const { startAt, endAt } = normalizeAllDayRange(body.start, body.end, effectiveTimezone);
-        fields.startAt = startAt;
-        fields.endAt = endAt;
-      } else {
-        const startAt = new Date(body.start);
-        const endAt = new Date(body.end);
-        if (Number.isNaN(startAt.getTime()) || Number.isNaN(endAt.getTime())) {
-          throw new Error("start/end must be valid ISO date strings");
-        }
-        if (endAt.getTime() < startAt.getTime()) {
-          throw new Error("end must not be before start");
-        }
-        fields.startAt = startAt;
-        fields.endAt = endAt;
-      }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      return NextResponse.json({ error: message }, { status: 400 });
+    fields.durationMinutes = body.durationMinutes;
+  }
+
+  if (body.start !== undefined) {
+    if (typeof body.start !== "string") {
+      return NextResponse.json({ error: "start must be an ISO date string" }, { status: 400 });
     }
+    const startAt = new Date(body.start);
+    if (Number.isNaN(startAt.getTime())) {
+      return NextResponse.json({ error: "start must be a valid ISO date string" }, { status: 400 });
+    }
+    fields.startAt = startAt;
   }
 
   try {

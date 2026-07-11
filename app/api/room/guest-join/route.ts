@@ -4,6 +4,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { meeting } from "@/db/schema";
 import {
+  buildRoomTeardownOps,
   createRealtimeKitParticipant,
   ensureRealtimeKitMeetingForGate,
   getOrRestoreRoom,
@@ -11,7 +12,7 @@ import {
 import { getSessionOrNull } from "@/lib/auth-helpers";
 import { createParticipantToken } from "@/lib/participant-token.mjs";
 import { rooms } from "@/lib/room-store";
-import type { AccessPolicy, EntryPolicy } from "@/lib/services/meeting-gates";
+import type { AccessPolicy } from "@/lib/services/meeting-gates";
 import { meetingRoomService } from "@/lib/services/meeting-room";
 
 export async function POST(request: NextRequest) {
@@ -55,9 +56,9 @@ export async function POST(request: NextRequest) {
   const actor = { kind: "guest" as const };
   const policy = {
     accessPolicy: (meetingRow?.accessPolicy as AccessPolicy) ?? "link",
-    entryPolicy: (meetingRow?.entryPolicy as EntryPolicy) ?? "after_host",
     requiresApproval: meetingRow?.requiresApproval === true,
     scheduledStart: meetingRow?.scheduledStart ?? null,
+    scheduledDurationMinutes: meetingRow?.scheduledDurationMinutes ?? null,
   };
   const now = new Date();
 
@@ -83,6 +84,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const joinResult = await meetingRoomService.joinMeeting({
+      meetingId,
       room: currentRoom,
       participantName,
       participantId,
@@ -103,6 +105,7 @@ export async function POST(request: NextRequest) {
         });
         return { token };
       },
+      ...buildRoomTeardownOps(currentRoom),
     });
 
     if (joinResult.status === "waiting_for_host" || joinResult.status === "waiting_for_approval") {
@@ -119,8 +122,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         status: joinResult.status,
         scheduledStart: joinResult.scheduledStart.toISOString(),
+        opensAt: joinResult.opensAt.toISOString(),
         participantId,
       });
+    }
+
+    if (joinResult.status === "meeting_ended") {
+      console.log(
+        `[room/guest-join] ${participantName} status=${joinResult.status} in meeting ${meetingId}`,
+      );
+      // 200 + status — see F6.
+      return NextResponse.json({ status: joinResult.status, participantId });
     }
 
     if (joinResult.status === "access_denied") {

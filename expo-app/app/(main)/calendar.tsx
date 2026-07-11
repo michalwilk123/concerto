@@ -2,12 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, RefreshControl, SectionList, StyleSheet, View } from "react-native";
 import { Calendar, type DateData } from "react-native-calendars";
 import { EventDetailModal } from "@/components/calendar/EventDetailModal";
-import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
 import { Typography } from "@/components/ui/Typography";
 import { colors, fontFamily, spacing } from "@/constants/theme";
 import { calendarApi } from "@/lib/api";
-import { colorForSource } from "@/lib/calendar-colors";
+import { colorForOccurrence } from "@/lib/calendar-colors";
 import {
   coveredDayKeys,
   formatDayKey,
@@ -94,11 +93,13 @@ export default function CalendarScreen() {
   const markedDates = useMemo(() => {
     const marked: Record<string, DayMarking> = {};
     for (const occ of occurrences) {
-      const color = colorForSource(occ.source);
+      const color = colorForOccurrence(occ).bg;
       for (const day of coveredDayKeys(occ, window.from, window.to)) {
         const entry = marked[day] ?? { marked: true, dots: [] };
-        if (!entry.dots?.some((d) => d.key === occ.source)) {
-          entry.dots = [...(entry.dots ?? []), { key: occ.source, color }];
+        // Dedupe dots per day by color (not by event) — several events on
+        // the same day sharing a color still show as one dot for that color.
+        if (!entry.dots?.some((d) => d.key === color)) {
+          entry.dots = [...(entry.dots ?? []), { key: color, color }];
         }
         marked[day] = entry;
       }
@@ -180,16 +181,14 @@ export default function CalendarScreen() {
         renderItem={({ item, section }) => {
           const started = startedPrefix(item, section.title);
           const until = untilSuffix(item);
-          const subtitle = item.isAllDay
-            ? [started, until].filter(Boolean).join(" · ") || "All day"
-            : started
-              ? [started, until].filter(Boolean).join(" · ")
-              : until
-                ? `${formatTimeLocal(item.start)} · ${until}`
-                : formatTimeLocal(item.start);
+          const subtitle = started
+            ? [started, until].filter(Boolean).join(" · ")
+            : until
+              ? `${formatTimeLocal(item.start)} · ${until}`
+              : formatTimeLocal(item.start);
           return (
             <Card interactive padding="md" onPress={() => setSelected(item)} style={styles.row}>
-              <View style={[styles.dot, { backgroundColor: colorForSource(item.source) }]} />
+              <View style={[styles.dot, { backgroundColor: colorForOccurrence(item).bg }]} />
               <View style={styles.rowBody}>
                 <Typography variant="body" weight="semibold" numberOfLines={1}>
                   {item.title}
@@ -198,7 +197,6 @@ export default function CalendarScreen() {
                   {subtitle}
                 </Typography>
               </View>
-              {item.isAllDay && <Badge label="All day" tone="neutral" />}
             </Card>
           );
         }}
