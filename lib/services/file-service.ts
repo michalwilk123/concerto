@@ -170,11 +170,10 @@ export async function readFileById(
 export async function deleteFileById(fileId: string): Promise<boolean> {
   const parsed = parseFileId(fileId);
   if (!parsed) return false;
-  try {
-    await deleteObject(fileId);
-  } catch {
-    // ignore S3 errors
-  }
+  // Keep the metadata row when R2 rejects or times out. A failed/ambiguous
+  // external delete must remain retryable instead of silently leaking bytes.
+  // S3 DeleteObject is idempotent, so deleting an already-absent key succeeds.
+  await deleteObject(fileId);
   await db.delete(fileTable).where(eq(fileTable.id, fileId));
   return true;
 }

@@ -7,7 +7,7 @@ interface ConcertoLogoProps {
 }
 
 const dimensions = {
-  sm: { width: 128, height: 32, fontSize: 14, arcR: 8, arcWeight: 1.1, gap: 3 },
+  sm: { width: 144, height: 36, fontSize: 16, arcR: 9, arcWeight: 1.2, gap: 4 },
   md: { width: 182, height: 46, fontSize: 20, arcR: 12, arcWeight: 1.4, gap: 5 },
   lg: { width: 266, height: 66, fontSize: 30, arcR: 17, arcWeight: 1.8, gap: 6 },
 } as const;

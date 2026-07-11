@@ -1,7 +1,8 @@
 "use client";
 
-import { Globe, Link as LinkIcon, PanelRightClose, PanelRightOpen } from "lucide-react";
+import { Globe, Link as LinkIcon, Palette, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { useEffect, useRef } from "react";
+import { useTheme } from "@/components/ThemeProvider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
@@ -10,6 +11,7 @@ import { useTranslation } from "@/hooks/useTranslation";
 import { Link } from "@/i18n/navigation";
 import { useSession } from "@/lib/auth-client";
 import { logoutAndRedirect } from "@/lib/logout";
+import { isThemePreference } from "@/lib/theme";
 import { logElementVisuals } from "@/lib/visual-debug";
 import type { Role } from "@/types/room";
 import ConcertoLogo from "./ConcertoLogo";
@@ -104,6 +106,53 @@ function LanguageSelector() {
         ))}
       </select>
     </div>
+  );
+}
+
+function AppearanceSelector() {
+  const { t } = useTranslation();
+  const { preference, setPreference } = useTheme();
+
+  return (
+    <label
+      className="app-appearance-selector"
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 6,
+        height: 36,
+        border: "1px solid var(--border-subtle)",
+        borderRadius: "var(--radius-md)",
+        background: "var(--bg-tertiary)",
+        flexShrink: 0,
+        paddingLeft: 8,
+      }}
+    >
+      <Palette size={13} style={{ color: "var(--text-tertiary)", flexShrink: 0 }} />
+      <span className="sr-only">{t("sidebar.theme")}</span>
+      <select
+        value={preference}
+        onChange={(event) => {
+          if (isThemePreference(event.target.value)) setPreference(event.target.value);
+        }}
+        aria-label={t("sidebar.theme")}
+        style={{
+          height: "100%",
+          border: "none",
+          outline: "none",
+          background: "transparent",
+          color: "var(--text-primary)",
+          fontSize: "0.82rem",
+          fontWeight: 500,
+          cursor: "pointer",
+          padding: "0 6px 0 0",
+        }}
+      >
+        <option value="system">{t("sidebar.themeSystem")}</option>
+        <option value="light">{t("sidebar.themeLight")}</option>
+        <option value="dark">{t("sidebar.themeDark")}</option>
+      </select>
+    </label>
   );
 }
 
@@ -222,6 +271,7 @@ function AppModeHeader({ showGuestAuth = true }: { showGuestAuth?: boolean }) {
         style={{ display: "flex", alignItems: "center" }}
       >
         <LanguageSelector />
+        {showGuestAuth && <AppearanceSelector />}
         {isPending ? null : user ? (
           <>
             <span

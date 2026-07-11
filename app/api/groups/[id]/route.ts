@@ -3,7 +3,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { audio as audioTable, group, groupMember } from "@/db/schema";
 import { requireAdmin, requireGroupMember } from "@/lib/auth-helpers";
-import { deleteObjects } from "@/lib/s3-client";
+import { deleteObjects, listObjects } from "@/lib/s3-client";
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -69,6 +69,9 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
     .from(group)
     .where(eq(group.id, id))
     .limit(1);
+  if (!existing) {
+    return NextResponse.json({ error: "Group not found" }, { status: 404 });
+  }
   if (existing?.isDefault) {
     return NextResponse.json({ error: "The default group cannot be deleted" }, { status: 403 });
   }
@@ -85,9 +88,16 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
       { status: 409 },
     );
   }
-  const audioKeys = audioRows.map((r) => r.r2Key).filter((key): key is string => key !== null);
-  if (audioKeys.length > 0) {
-    await deleteObjects(audioKeys);
+  // Ordinary repertoire files live below the group prefix. listObjects is
+  // paginated, and deleteObjects chunks requests to the S3 1,000-key limit.
+  // Audio keys can overlap in legacy data, so deduplicate the combined set.
+  const fileObjects = await listObjects(`${id}/`);
+  const objectKeys = new Set(fileObjects.map((object) => object.key));
+  for (const row of audioRows) {
+    if (row.r2Key) objectKeys.add(row.r2Key);
+  }
+  if (objectKeys.size > 0) {
+    await deleteObjects([...objectKeys]);
   }
 
   const [deleted] = await db.delete(group).where(eq(group.id, id)).returning();

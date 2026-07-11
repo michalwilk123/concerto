@@ -1,7 +1,7 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { folder } from "@/db/schema";
+import { file, folder } from "@/db/schema";
 import { requireAdmin, requireGroupMember, requireGroupTeacher } from "@/lib/auth-helpers";
 import { deleteObjects, listObjects } from "@/lib/s3-client";
 
@@ -25,6 +25,7 @@ async function deleteFolderRecursive(folderId: string, groupId: string) {
     await deleteFolderRecursive(child.id, groupId);
   }
 
+  await db.delete(file).where(eq(file.folderId, folderId));
   await db.delete(folder).where(eq(folder.id, folderId));
 }
 

@@ -40,7 +40,8 @@ export function verifyRealtimeKitWebhook(
   }
 }
 
-async function fetchPublicKey(): Promise<string> {
+async function fetchPublicKey(forceRefresh = false): Promise<string> {
+  if (forceRefresh) publicKeyPromise = undefined;
   publicKeyPromise ??= (async () => {
     const response = await fetch(PUBLIC_KEY_URL);
     if (!response.ok) throw new Error(`RealtimeKit public key request failed: ${response.status}`);
@@ -146,7 +147,24 @@ export async function authenticateRealtimeKitWebhook(
     }
   }
 
-  if (!signature || !verifyRealtimeKitWebhook(body, signature, publicKey)) {
+  let signatureValid = Boolean(signature) && verifyRealtimeKitWebhook(body, signature!, publicKey);
+
+  // A successfully cached key can become stale when Cloudflare rotates its
+  // webhook key. On a verification failure, fetch the published key once
+  // more and retry verification before rejecting the delivery. Do not turn
+  // a forged signature into an unbounded fetch loop, and do not let a
+  // refresh outage change a verifiable rejection from 401 to 503: we did
+  // have a usable key for the first verification attempt.
+  if (signature && !signatureValid) {
+    try {
+      const refreshedKey = await fetchPublicKey(true);
+      signatureValid = verifyRealtimeKitWebhook(body, signature, refreshedKey);
+    } catch {
+      // Keep the original invalid-signature outcome.
+    }
+  }
+
+  if (!signatureValid) {
     captureError({
       source: "realtimekit-webhook",
       event: "webhook.signature_invalid",

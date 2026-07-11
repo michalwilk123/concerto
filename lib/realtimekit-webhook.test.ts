@@ -117,6 +117,38 @@ test("authenticateRealtimeKitWebhook: accepts a correctly signed request", async
   assert.equal(result.ok && result.body.toString("utf8"), body.toString("utf8"));
 });
 
+test("authenticateRealtimeKitWebhook: refreshes a cached key once after rotation", async () => {
+  const oldKeyPair = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const oldPem = oldKeyPair.publicKey.export({ type: "spki", format: "pem" }).toString();
+  let keyFetches = 0;
+  globalThis.fetch = (async () => {
+    keyFetches += 1;
+    return new Response(
+      JSON.stringify({ data: { publicKey: keyFetches === 1 ? oldPem : rtkPublicKeyPem } }),
+      { status: 200 },
+    );
+  }) as typeof fetch;
+
+  const firstBody = Buffer.from('{"event":"meeting.participantJoined"}');
+  const firstRequest = new Request("http://localhost/api/realtimekit/webhook", {
+    method: "POST",
+    headers: {
+      "rtk-signature": sign("RSA-SHA256", firstBody, oldKeyPair.privateKey).toString("base64"),
+    },
+    body: firstBody,
+  });
+  assert.ok((await authenticateRealtimeKitWebhook(firstRequest)).ok);
+
+  const rotatedBody = Buffer.from('{"event":"meeting.participantLeft"}');
+  const rotatedRequest = new Request("http://localhost/api/realtimekit/webhook", {
+    method: "POST",
+    headers: { "rtk-signature": signBody(rotatedBody) },
+    body: rotatedBody,
+  });
+  assert.ok((await authenticateRealtimeKitWebhook(rotatedRequest)).ok);
+  assert.equal(keyFetches, 2, "the cached key should be refreshed exactly once");
+});
+
 test("authenticateRealtimeKitWebhook: rejects a missing signature header (401 from the caller)", async () => {
   mockPublicKeyFetchOk();
   const body = Buffer.from('{"event":"meeting.participantLeft"}');

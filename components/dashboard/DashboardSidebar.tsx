@@ -11,7 +11,6 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useTheme } from "@/components/ThemeProvider";
 import { ButtonGroup, type ButtonGroupItem } from "@/components/ui/button-group";
 import { IconButton } from "@/components/ui/icon-button";
 import { ProgressBar } from "@/components/ui/progress-bar";
@@ -28,7 +27,6 @@ import { useSession } from "@/lib/auth-client";
 import { buildDashboardUrl, type DashboardTab } from "@/lib/dashboard-url";
 import { listGroupsCached } from "@/lib/groups-cache";
 import { logger } from "@/lib/logger";
-import { isThemePreference } from "@/lib/theme";
 import { useFileManagerStore } from "@/stores/file-manager-store";
 import type { Group } from "@/types/group";
 
@@ -56,7 +54,6 @@ export function DashboardSidebar({
   const { storageUsed, fetchStorage } = useFileManagerStore();
   const [groups, setGroups] = useState<Group[]>([]);
   const { t } = useTranslation();
-  const { preference, setPreference } = useTheme();
 
   // On mobile, navigating away should also dismiss the overlay.
   const navigate = (url: string) => {
@@ -204,41 +201,6 @@ export function DashboardSidebar({
       </nav>
 
       <div style={{ padding: "0 20px" }}>
-        {!isMobile && (
-          <div
-            style={{
-              padding: "16px 0",
-              borderTop: "1px solid var(--border-subtle)",
-            }}
-          >
-            <div
-              style={{
-                marginBottom: 8,
-                fontSize: "0.8rem",
-                fontWeight: 500,
-                color: "var(--text-secondary)",
-              }}
-            >
-              {t("sidebar.theme")}
-            </div>
-            <ButtonGroup
-              aria-label={t("sidebar.theme")}
-              variant="segmented"
-              size="sm"
-              grow
-              collapse="never"
-              activeId={preference}
-              onSelect={(value) => {
-                if (isThemePreference(value)) setPreference(value);
-              }}
-              items={[
-                { id: "system", label: t("sidebar.themeSystem") },
-                { id: "light", label: t("sidebar.themeLight") },
-                { id: "dark", label: t("sidebar.themeDark") },
-              ]}
-            />
-          </div>
-        )}
         <div
           style={{
             padding: "16px 0",

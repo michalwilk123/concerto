@@ -290,7 +290,7 @@ export const file = pgTable(
     groupId: text("group_id")
       .notNull()
       .references(() => group.id, { onDelete: "cascade" }),
-    folderId: text("folder_id").references(() => folder.id, { onDelete: "set null" }),
+    folderId: text("folder_id").references(() => folder.id, { onDelete: "cascade" }),
     meetingId: text("meeting_id").references(() => meeting.id, { onDelete: "cascade" }),
     uploadedById: text("uploaded_by_id").references(() => user.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at").notNull().defaultNow(),
