@@ -93,7 +93,7 @@ export function Modal({ open, onClose, children, maxWidth = 400 }: ModalProps) {
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        background: "rgba(0, 0, 0, 0.55)",
+        background: "var(--overlay)",
         backdropFilter: "blur(6px)",
         WebkitBackdropFilter: "blur(6px)",
         animation: "modal-overlay-in 200ms ease-out",
@@ -125,7 +125,7 @@ export function Modal({ open, onClose, children, maxWidth = 400 }: ModalProps) {
           background: "var(--bg-secondary)",
           border: "1px solid var(--border-default)",
           borderRadius: "var(--radius-lg)",
-          boxShadow: "0 24px 64px rgba(0,0,0,0.45), 0 0 0 1px rgba(255,255,255,0.04) inset",
+          boxShadow: "var(--shadow-lg)",
           overflow: "hidden",
           animation: "modal-panel-in 260ms cubic-bezier(0, 0, 0.2, 1)",
         }}

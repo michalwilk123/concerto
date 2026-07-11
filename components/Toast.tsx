@@ -47,27 +47,27 @@ const VARIANT_CONFIG: Record<
 > = {
   success: {
     icon: CheckCircle,
-    color: "#66bb6a",
-    bg: "rgba(76, 175, 80, 0.08)",
-    borderColor: "rgba(76, 175, 80, 0.22)",
+    color: "var(--status-success-fg)",
+    bg: "var(--status-success-bg)",
+    borderColor: "var(--status-success-border)",
   },
   error: {
     icon: XCircle,
-    color: "#ef5350",
-    bg: "rgba(244, 67, 54, 0.08)",
-    borderColor: "rgba(244, 67, 54, 0.22)",
+    color: "var(--status-error-fg)",
+    bg: "var(--status-error-bg)",
+    borderColor: "var(--status-error-border)",
   },
   warning: {
     icon: AlertTriangle,
-    color: "#ffa726",
-    bg: "rgba(255, 152, 0, 0.08)",
-    borderColor: "rgba(255, 152, 0, 0.22)",
+    color: "var(--status-warning-fg)",
+    bg: "var(--status-warning-bg)",
+    borderColor: "var(--status-warning-border)",
   },
   info: {
     icon: Info,
-    color: "#a78bfa",
-    bg: "rgba(139, 92, 246, 0.08)",
-    borderColor: "rgba(139, 92, 246, 0.22)",
+    color: "var(--status-info-fg)",
+    bg: "var(--status-info-bg)",
+    borderColor: "var(--status-info-border)",
   },
 };
 
@@ -116,7 +116,7 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: string)
         WebkitBackdropFilter: "blur(20px) saturate(140%)",
         border: `1px solid ${config.borderColor}`,
         borderRadius: "var(--radius-lg)",
-        boxShadow: `0 8px 32px rgba(0,0,0,0.28), 0 0 0 1px rgba(255,255,255,0.03) inset`,
+        boxShadow: "var(--shadow-md)",
         overflow: "hidden",
         maxWidth: 380,
         width: "100%",
@@ -175,7 +175,7 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: string)
           left: 0,
           right: 0,
           height: 2,
-          background: "rgba(255,255,255,0.04)",
+          background: "var(--border-subtle)",
         }}
       >
         <div

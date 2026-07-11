@@ -58,9 +58,9 @@ export function DeleteConfirmModal({
             style={{
               margin: "0 0 24px 0",
               padding: "8px 12px",
-              background: "rgba(239,68,68,0.06)",
+              background: "var(--status-error-bg)",
               borderRadius: "var(--radius-sm)",
-              border: "1px solid rgba(239,68,68,0.12)",
+              border: "1px solid var(--status-error-border)",
             }}
           >
             {warning}

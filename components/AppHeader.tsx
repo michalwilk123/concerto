@@ -190,14 +190,14 @@ function AppModeHeader({ showGuestAuth = true }: { showGuestAuth?: boolean }) {
         alignItems: "center",
         justifyContent: "space-between",
         height: 56,
-        background: "rgba(var(--bg-secondary-rgb, 30, 30, 30), 0.85)",
+        background: "rgba(var(--bg-secondary-rgb), 0.92)",
         backdropFilter: "blur(12px)",
         WebkitBackdropFilter: "blur(12px)",
         borderBottom: "1px solid var(--border-subtle)",
         position: "sticky",
         top: 0,
         zIndex: 50,
-        boxShadow: "0 1px 3px rgba(0,0,0,0.12)",
+        boxShadow: "var(--shadow-sm)",
       }}
     >
       <div className="app-header-brand-wrap" style={{ display: "flex", alignItems: "center" }}>
@@ -336,7 +336,7 @@ function RoomHeader(props: Extract<AppHeaderProps, { mode: "room" }>) {
       ref={headerRef}
       style={{
         padding: "var(--space-md) var(--space-lg)",
-        background: "rgba(var(--bg-secondary-rgb, 30, 30, 30), 0.85)",
+        background: "rgba(var(--bg-secondary-rgb), 0.92)",
         backdropFilter: "blur(12px)",
         WebkitBackdropFilter: "blur(12px)",
         borderBottom: "1px solid var(--border-subtle)",
@@ -345,7 +345,7 @@ function RoomHeader(props: Extract<AppHeaderProps, { mode: "room" }>) {
         alignItems: "center",
         gap: "var(--space-lg)",
         flexShrink: 0,
-        boxShadow: "0 1px 3px rgba(0,0,0,0.12)",
+        boxShadow: "var(--shadow-sm)",
       }}
     >
       <Link

@@ -477,7 +477,7 @@ export function TranslationEditor({
             onClick={() => setSummaryOpen(true)}
             disabled={isSaving}
             loading={isSaving}
-            style={{ boxShadow: "0 4px 16px rgba(0,0,0,0.25)" }}
+            style={{ boxShadow: "var(--shadow-md)" }}
           >
             {t("translations.saveCount", { count: String(totalCount) })}
           </Button>

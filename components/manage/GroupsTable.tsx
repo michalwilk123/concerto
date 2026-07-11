@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, ChevronUp, Search, Users, X } from "lucide-react";
+import { Search, Users, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { DataTableShell } from "@/components/ui/data-table-shell";
@@ -8,6 +8,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { EntityGridRow } from "@/components/ui/entity-list-row";
 import { InlineButton } from "@/components/ui/inline-button";
 import { InlineErrorBanner } from "@/components/ui/inline-error-banner";
+import { SortHeader } from "@/components/ui/sort-header";
 import { TextInput } from "@/components/ui/text-input";
 import { Typography } from "@/components/ui/typography";
 import { useTranslation } from "@/hooks/useTranslation";
@@ -38,43 +39,6 @@ function formatDate(dateStr: string) {
     day: "numeric",
     year: "numeric",
   });
-}
-
-function SortHeader({
-  label,
-  field,
-  currentField,
-  currentDir,
-  onSort,
-}: {
-  label: string;
-  field: SortField;
-  currentField: SortField;
-  currentDir: SortDir;
-  onSort: (field: SortField) => void;
-}) {
-  const isActive = field === currentField;
-  return (
-    <button
-      type="button"
-      onClick={() => onSort(field)}
-      style={{
-        background: "none",
-        border: "none",
-        padding: 0,
-        cursor: "pointer",
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 3,
-        color: isActive ? "var(--text-primary)" : "inherit",
-        fontWeight: isActive ? 600 : "inherit",
-        fontSize: "inherit",
-      }}
-    >
-      {label}
-      {isActive && (currentDir === "asc" ? <ChevronUp size={12} /> : <ChevronDown size={12} />)}
-    </button>
-  );
 }
 
 export function GroupsTable({ openModal, refreshKey }: GroupsTableProps) {

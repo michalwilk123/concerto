@@ -17,10 +17,10 @@ export function InlineErrorBanner({ message, onDismiss, style }: InlineErrorBann
       style={{
         padding: "10px 14px",
         marginBottom: 16,
-        background: "rgba(239,68,68,0.08)",
-        border: "1px solid rgba(239,68,68,0.2)",
+        background: "var(--status-error-bg)",
+        border: "1px solid var(--status-error-border)",
         borderRadius: "var(--radius-md)",
-        color: "#f87171",
+        color: "var(--status-error-fg)",
         fontSize: "0.82rem",
         display: "flex",
         alignItems: "center",

@@ -43,7 +43,7 @@ export default function ConfirmDialog({
   }, [open]);
 
   const accentColor = variant === "danger" ? "var(--accent-red)" : "var(--accent-orange)";
-  const accentBg = variant === "danger" ? "rgba(244, 67, 54, 0.10)" : "rgba(255, 152, 0, 0.10)";
+  const accentBg = variant === "danger" ? "var(--status-error-bg)" : "var(--status-warning-bg)";
 
   const actions: ButtonGroupItem[] = [
     {

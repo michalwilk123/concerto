@@ -150,8 +150,8 @@ function AlertDialogIconHeader({
     variant === "danger" ? "var(--accent-red)" : "var(--accent-orange)";
   const bg =
     variant === "danger"
-      ? "rgba(229, 57, 53, 0.10)"
-      : "rgba(245, 158, 11, 0.10)";
+      ? "var(--status-error-bg)"
+      : "var(--status-warning-bg)";
 
   return (
     <AlertDialogHeader>

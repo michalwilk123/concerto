@@ -33,7 +33,7 @@ export function BulkActionBar({ count, onClear, onDelete }: BulkActionBarProps) 
           border: "1px solid var(--border-default)",
           borderRadius: "var(--radius-lg)",
           padding: "10px 16px",
-          boxShadow: "0 8px 24px rgba(0,0,0,0.15)",
+          boxShadow: "var(--shadow-md)",
           zIndex: 100,
           fontSize: "0.875rem",
           whiteSpace: "nowrap",
