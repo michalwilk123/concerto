@@ -21,8 +21,18 @@ export function Modal({ open, onClose, children, maxWidth = 400 }: ModalProps) {
 
   useEffect(() => {
     if (!open) return;
+    // Nested Radix layers (Popover/Select, used by the date/time pickers
+    // rendered inside this modal) install their own document-level Escape
+    // listener via DismissableLayer, registered with { capture: true } and
+    // run on the capture phase — which always fires before this listener's
+    // bubble phase, even though both targets are `document`. When Radix
+    // dismisses a layer on Escape it calls event.preventDefault() first
+    // (see @radix-ui/react-dismissable-layer's handleKeyDown). So if a
+    // nested popover just closed itself, defaultPrevented is already true
+    // by the time we get here — skip closing the modal in that case and let
+    // a second Escape close it instead.
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !e.defaultPrevented) onClose();
     };
     document.addEventListener("keydown", handleKey);
     return () => document.removeEventListener("keydown", handleKey);
@@ -54,7 +64,11 @@ export function Modal({ open, onClose, children, maxWidth = 400 }: ModalProps) {
         "content clipped (taller than viewport)",
         panel.scrollHeight > panel.clientHeight + 1 || panel.offsetHeight > window.innerHeight,
         false,
-        { scrollHeight: panel.scrollHeight, clientHeight: panel.clientHeight, viewport: window.innerHeight },
+        {
+          scrollHeight: panel.scrollHeight,
+          clientHeight: panel.clientHeight,
+          viewport: window.innerHeight,
+        },
       );
       logElementVisuals("Modal", "panel", panel, {
         shouldOverflowX: false,
