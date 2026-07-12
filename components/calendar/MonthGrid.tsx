@@ -134,12 +134,14 @@ export function MonthGrid({
             );
           }
           const jsWeekday = (firstDay + i) % 7;
+          const createLabel = t("calendar.weekdayHeaderCreate", { day: weekdayFullNames[i] });
           return (
             <button
               key={name}
               type="button"
               onClick={() => onWeekdayHeaderClick(jsWeekday)}
-              aria-label={t("calendar.weekdayHeaderCreate", { day: weekdayFullNames[i] })}
+              aria-label={createLabel}
+              title={createLabel}
               className={cn(
                 headerCellClass,
                 "w-full cursor-pointer outline-none hover:bg-[var(--bg-tertiary)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-purple)]",
@@ -194,8 +196,16 @@ function DayCell({
   onDayClick,
   onEventClick,
 }: DayCellProps) {
+  const { t } = useTranslation();
   const margins = computeChipMarginTops(occurrences);
   const clickable = isPrivileged;
+  const dayLabel = clickable
+    ? t("calendar.dayCreate", {
+        date: new Intl.DateTimeFormat(intlLocale(locale), { dateStyle: "full" }).format(
+          day.toJSDate(),
+        ),
+      })
+    : undefined;
 
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!clickable) return;
@@ -207,9 +217,12 @@ function DayCell({
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: role="button"/tabIndex/onClick are applied conditionally (only when `clickable`) — a static div otherwise
+    // biome-ignore lint/a11y/useAriaPropsSupportedByRole: aria-label is only present when the conditional role is "button"
     <div
       role={clickable ? "button" : undefined}
       tabIndex={clickable ? 0 : undefined}
+      aria-label={dayLabel}
+      title={dayLabel}
       onClick={clickable ? () => onDayClick(day) : undefined}
       onKeyDown={handleKeyDown}
       className={cn(

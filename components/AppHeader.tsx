@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { TextInput } from "@/components/ui/text-input";
+import { Tooltip } from "@/components/ui/tooltip";
 import { useTranslation } from "@/hooks/useTranslation";
 import { Link } from "@/i18n/navigation";
 import { useSession } from "@/lib/auth-client";
@@ -17,7 +18,7 @@ import type { Role } from "@/types/room";
 import ConcertoLogo from "./ConcertoLogo";
 
 function LanguageSelector() {
-  const { currentLanguage, setLanguage, availableLanguages } = useTranslation();
+  const { t, currentLanguage, setLanguage, availableLanguages } = useTranslation();
   const options =
     availableLanguages.length > 0
       ? availableLanguages
@@ -56,56 +57,58 @@ function LanguageSelector() {
   }, []);
 
   return (
-    <div
-      ref={wrapRef}
-      className="app-language-selector"
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 6,
-        height: 36,
-        border: "1px solid var(--border-subtle)",
-        borderRadius: "var(--radius-md)",
-        background: "var(--bg-tertiary)",
-        flexShrink: 0,
-      }}
-    >
-      <Globe size={13} style={{ color: "var(--text-tertiary)", flexShrink: 0, opacity: 0.8 }} />
-      <select
-        ref={selectRef}
-        className="app-language-select"
-        value={currentLanguage}
-        onChange={(e) => setLanguage(e.target.value)}
-        aria-label="Select language"
-        disabled={isDisabled}
+    <Tooltip content={t("sidebar.language")} side="bottom">
+      <div
+        ref={wrapRef}
+        className="app-language-selector"
         style={{
-          height: "100%",
-          width: "100%",
-          border: "none",
-          outline: "none",
-          background: "transparent",
-          color: "var(--text-primary)",
-          fontSize: "0.82rem",
-          fontWeight: 500,
-          cursor: isDisabled ? "default" : "pointer",
-          opacity: isDisabled ? 0.65 : 1,
-          paddingRight: 4,
+          display: "flex",
+          alignItems: "center",
+          gap: 6,
+          height: 36,
+          border: "1px solid var(--border-subtle)",
+          borderRadius: "var(--radius-md)",
+          background: "var(--bg-tertiary)",
+          flexShrink: 0,
         }}
       >
-        {options.map((loc) => (
-          <option
-            key={loc.code}
-            value={loc.code}
-            style={{
-              color: "var(--text-primary)",
-              background: "var(--bg-secondary)",
-            }}
-          >
-            {loc.label}
-          </option>
-        ))}
-      </select>
-    </div>
+        <Globe size={13} style={{ color: "var(--text-tertiary)", flexShrink: 0, opacity: 0.8 }} />
+        <select
+          ref={selectRef}
+          className="app-language-select"
+          value={currentLanguage}
+          onChange={(e) => setLanguage(e.target.value)}
+          aria-label={t("sidebar.language")}
+          disabled={isDisabled}
+          style={{
+            height: "100%",
+            width: "100%",
+            border: "none",
+            outline: "none",
+            background: "transparent",
+            color: "var(--text-primary)",
+            fontSize: "0.82rem",
+            fontWeight: 500,
+            cursor: isDisabled ? "default" : "pointer",
+            opacity: isDisabled ? 0.65 : 1,
+            paddingRight: 4,
+          }}
+        >
+          {options.map((loc) => (
+            <option
+              key={loc.code}
+              value={loc.code}
+              style={{
+                color: "var(--text-primary)",
+                background: "var(--bg-secondary)",
+              }}
+            >
+              {loc.label}
+            </option>
+          ))}
+        </select>
+      </div>
+    </Tooltip>
   );
 }
 
@@ -114,45 +117,47 @@ function AppearanceSelector() {
   const { preference, setPreference } = useTheme();
 
   return (
-    <label
-      className="app-appearance-selector"
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 6,
-        height: 36,
-        border: "1px solid var(--border-subtle)",
-        borderRadius: "var(--radius-md)",
-        background: "var(--bg-tertiary)",
-        flexShrink: 0,
-        paddingLeft: 8,
-      }}
-    >
-      <Palette size={13} style={{ color: "var(--text-tertiary)", flexShrink: 0 }} />
-      <span className="sr-only">{t("sidebar.theme")}</span>
-      <select
-        value={preference}
-        onChange={(event) => {
-          if (isThemePreference(event.target.value)) setPreference(event.target.value);
-        }}
-        aria-label={t("sidebar.theme")}
+    <Tooltip content={t("sidebar.theme")} side="bottom">
+      <label
+        className="app-appearance-selector"
         style={{
-          height: "100%",
-          border: "none",
-          outline: "none",
-          background: "transparent",
-          color: "var(--text-primary)",
-          fontSize: "0.82rem",
-          fontWeight: 500,
-          cursor: "pointer",
-          padding: "0 6px 0 0",
+          display: "flex",
+          alignItems: "center",
+          gap: 6,
+          height: 36,
+          border: "1px solid var(--border-subtle)",
+          borderRadius: "var(--radius-md)",
+          background: "var(--bg-tertiary)",
+          flexShrink: 0,
+          paddingLeft: 8,
         }}
       >
-        <option value="system">{t("sidebar.themeSystem")}</option>
-        <option value="light">{t("sidebar.themeLight")}</option>
-        <option value="dark">{t("sidebar.themeDark")}</option>
-      </select>
-    </label>
+        <Palette size={13} style={{ color: "var(--text-tertiary)", flexShrink: 0 }} />
+        <span className="sr-only">{t("sidebar.theme")}</span>
+        <select
+          value={preference}
+          onChange={(event) => {
+            if (isThemePreference(event.target.value)) setPreference(event.target.value);
+          }}
+          aria-label={t("sidebar.theme")}
+          style={{
+            height: "100%",
+            border: "none",
+            outline: "none",
+            background: "transparent",
+            color: "var(--text-primary)",
+            fontSize: "0.82rem",
+            fontWeight: 500,
+            cursor: "pointer",
+            padding: "0 6px 0 0",
+          }}
+        >
+          <option value="system">{t("sidebar.themeSystem")}</option>
+          <option value="light">{t("sidebar.themeLight")}</option>
+          <option value="dark">{t("sidebar.themeDark")}</option>
+        </select>
+      </label>
+    </Tooltip>
   );
 }
 

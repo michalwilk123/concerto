@@ -47,6 +47,7 @@ export const defaultTranslations: Record<string, string> = {
   "sidebar.myFiles": "My Files",
   "sidebar.meetings": "Meetings",
   "sidebar.group": "Group",
+  "sidebar.language": "Language",
   "sidebar.recordings": "Recordings",
   "sidebar.manage": "Manage",
   "sidebar.translations": "Translations",
@@ -161,6 +162,7 @@ export const defaultTranslations: Record<string, string> = {
   "calendar.help.content":
     "Hover an event for details, click it to open. Click an empty day to create an event. Colors are per-event.",
   "calendar.weekdayHeaderCreate": "Create weekly event on {day}",
+  "calendar.dayCreate": "Create event on {date}",
   "calendar.hover.repeatsWeekly": "Repeats weekly",
   "calendar.detail.date": "Date",
   "calendar.detail.duration": "Duration",

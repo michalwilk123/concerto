@@ -17,6 +17,7 @@ interface EntityGridRowProps {
   columns: string;
   isLast?: boolean;
   children: ReactNode;
+  onClick?: () => void;
   style?: CSSProperties;
 }
 
@@ -88,20 +89,47 @@ export function EntityListRow({
   return <div style={rowStyle}>{content}</div>;
 }
 
-export function EntityGridRow({ columns, isLast = false, children, style }: EntityGridRowProps) {
+export function EntityGridRow({
+  columns,
+  isLast = false,
+  children,
+  onClick,
+  style,
+}: EntityGridRowProps) {
+  const rowStyle: CSSProperties = {
+    display: "grid",
+    gridTemplateColumns: columns,
+    gap: 0,
+    width: "100%",
+    padding: "12px 20px",
+    alignItems: "center",
+    border: 0,
+    borderBottom: isLast ? "none" : "1px solid var(--border-subtle)",
+    background: onClick ? undefined : "transparent",
+    color: "inherit",
+    font: "inherit",
+    textAlign: "left",
+    cursor: onClick ? "pointer" : undefined,
+    ...style,
+  };
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        data-entity-grid-row="true"
+        data-clickable="true"
+        onClick={onClick}
+        className="group transition-[background-color,box-shadow] duration-150 hover:bg-[var(--bg-tertiary)] hover:shadow-[inset_3px_0_0_var(--accent-purple)] focus-visible:bg-[var(--bg-tertiary)] focus-visible:shadow-[inset_3px_0_0_var(--accent-purple)] focus-visible:outline-none"
+        style={rowStyle}
+      >
+        {children}
+      </button>
+    );
+  }
+
   return (
-    <div
-      data-entity-grid-row="true"
-      style={{
-        display: "grid",
-        gridTemplateColumns: columns,
-        gap: 0,
-        padding: "12px 20px",
-        alignItems: "center",
-        borderBottom: isLast ? "none" : "1px solid var(--border-subtle)",
-        ...style,
-      }}
-    >
+    <div data-entity-grid-row="true" style={rowStyle}>
       {children}
     </div>
   );

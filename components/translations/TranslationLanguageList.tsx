@@ -1,6 +1,6 @@
 "use client";
 
-import { Languages } from "lucide-react";
+import { ChevronRight, Languages } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { ButtonGroup } from "@/components/ui/button-group";
@@ -99,17 +99,19 @@ export function TranslationLanguageList({
         {locales.map((locale, i) => {
           const stats = computeTranslationStats(locale);
           const goEdit = () => onEdit(locale.code);
-          const cellClick = { onClick: goEdit, style: { cursor: "pointer" as const } };
           return (
-            <EntityGridRow key={locale.code} columns={COLUMNS} isLast={i === locales.length - 1}>
+            <EntityGridRow
+              key={locale.code}
+              columns={COLUMNS}
+              isLast={i === locales.length - 1}
+              onClick={goEdit}
+            >
               <div
-                {...cellClick}
                 style={{
                   display: "flex",
                   alignItems: "center",
                   gap: 8,
                   minWidth: 0,
-                  cursor: "pointer",
                 }}
               >
                 <span
@@ -134,18 +136,16 @@ export function TranslationLanguageList({
               </div>
 
               <span
-                {...cellClick}
                 style={{
                   fontSize: "0.8rem",
                   fontFamily: "monospace",
                   color: "var(--text-tertiary)",
-                  cursor: "pointer",
                 }}
               >
                 {locale.code}
               </span>
 
-              <div {...cellClick} style={{ cursor: "pointer" }}>
+              <div>
                 <span
                   style={{
                     fontSize: "0.8rem",
@@ -158,8 +158,7 @@ export function TranslationLanguageList({
               </div>
 
               <div
-                {...cellClick}
-                style={{ cursor: "pointer" }}
+                style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}
               >
                 <span
                   style={{
@@ -169,6 +168,11 @@ export function TranslationLanguageList({
                 >
                   {locale.enabled ? "Yes" : "No"}
                 </span>
+                <ChevronRight
+                  className="text-[var(--text-tertiary)] opacity-45 transition-[opacity,transform] duration-150 group-hover:translate-x-0.5 group-hover:opacity-100 group-focus-visible:translate-x-0.5 group-focus-visible:opacity-100"
+                  aria-hidden="true"
+                  size={16}
+                />
               </div>
             </EntityGridRow>
           );

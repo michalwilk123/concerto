@@ -21,6 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Tooltip } from "@/components/ui/tooltip";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useRouter } from "@/i18n/navigation";
 import { useSession } from "@/lib/auth-client";
@@ -80,24 +81,28 @@ export function DashboardSidebar({
     {
       id: "repertoires",
       label: t("common.navigation.repertoires"),
+      tooltip: t("common.navigation.repertoires"),
       icon: <FolderOpen size={18} />,
       onClick: () => navigate(buildDashboardUrl(groupId)),
     },
     {
       id: "calendar",
       label: t("calendar.navLabel"),
+      tooltip: t("calendar.navLabel"),
       icon: <Calendar size={18} />,
       onClick: () => navigate(buildDashboardUrl(groupId, { tab: "calendar" })),
     },
     {
       id: "meetings",
       label: t("common.navigation.meetings"),
+      tooltip: t("common.navigation.meetings"),
       icon: <Music size={18} />,
       onClick: () => navigate(buildDashboardUrl(groupId, { tab: "meetings" })),
     },
     {
       id: "audio",
       label: t("common.navigation.audio"),
+      tooltip: t("common.navigation.audio"),
       icon: <Mic size={18} />,
       onClick: () => navigate(buildDashboardUrl(groupId, { tab: "audio" })),
     },
@@ -106,6 +111,7 @@ export function DashboardSidebar({
           {
             id: "translations",
             label: t("common.navigation.translations"),
+            tooltip: t("common.navigation.translations"),
             icon: <Languages size={18} />,
             onClick: () => navigate(buildDashboardUrl(groupId, { tab: "translations" })),
           },
@@ -150,14 +156,16 @@ export function DashboardSidebar({
             padding: "0 12px 8px",
           }}
         >
-          <IconButton
-            aria-label={t("dashboard.closeMenu")}
-            onClick={() => onClose?.()}
-            size="md"
-            variant="square"
-          >
-            <X size={18} />
-          </IconButton>
+          <Tooltip content={t("dashboard.closeMenu")} side="left">
+            <IconButton
+              aria-label={t("dashboard.closeMenu")}
+              onClick={() => onClose?.()}
+              size="md"
+              variant="square"
+            >
+              <X size={18} />
+            </IconButton>
+          </Tooltip>
         </div>
       )}
       <nav style={{ flex: 1, padding: "0 8px" }}>
@@ -177,9 +185,15 @@ export function DashboardSidebar({
                 {t("sidebar.group")}
               </div>
               <Select value={groupId} onValueChange={(v) => navigate(buildDashboardUrl(v))}>
-                <SelectTrigger variant="compact" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
+                <Tooltip content={t("sidebar.group")} side="right">
+                  <SelectTrigger
+                    variant="compact"
+                    className="w-full"
+                    aria-label={t("sidebar.group")}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                </Tooltip>
                 <SelectContent>
                   {groups.map((g) => (
                     <SelectItem key={g.id} value={g.id}>

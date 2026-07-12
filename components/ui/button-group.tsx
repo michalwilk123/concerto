@@ -11,6 +11,7 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 /**
@@ -44,6 +45,8 @@ interface ButtonGroupItemBase {
   loading?: boolean;
   /** Accessible name; falls back to `label`. Important when the group can collapse to icon-only. */
   ariaLabel?: string;
+  /** Optional hover/focus explanation for navigation and icon actions. */
+  tooltip?: ReactNode;
   /** Per-item escape hatch, merged with cn(). */
   className?: string;
   /** "inline" = icon beside label (default); "stacked" = icon above label (e.g. MobileTabBar). */
@@ -77,8 +80,7 @@ export type ButtonGroupItem = ButtonGroupButtonItem | ButtonGroupAccordionItem;
 const buttonGroupVariants = cva("flex min-w-0", {
   variants: {
     variant: {
-      segmented:
-        "items-stretch overflow-hidden rounded-md border border-border bg-background",
+      segmented: "items-stretch overflow-hidden rounded-md border border-border bg-background",
       nav: "items-stretch overflow-hidden rounded-sm border border-border bg-background",
       toolbar: "w-max max-w-full flex-nowrap items-center gap-2 border-0 bg-transparent",
     },
@@ -357,9 +359,8 @@ export const ButtonGroup = React.forwardRef<HTMLDivElement, ButtonGroupProps>(fu
       item.onClick ?? (onSelect && singleSelect ? () => onSelect(item.id) : undefined);
 
     if (item.asChild) {
-      return (
+      const link = (
         <Slot
-          key={item.id}
           className={classes}
           aria-label={name}
           title={name}
@@ -368,11 +369,18 @@ export const ButtonGroup = React.forwardRef<HTMLDivElement, ButtonGroupProps>(fu
           {item.children}
         </Slot>
       );
+      return item.tooltip ? (
+        <Tooltip key={item.id} content={item.tooltip}>
+          {link}
+        </Tooltip>
+      ) : (
+        React.cloneElement(link, { key: item.id })
+      );
     }
 
-    return (
+    const button = (
+      // biome-ignore lint/a11y/useAriaPropsSupportedByRole: aria-selected is only set when the conditional role is "tab"
       <button
-        key={item.id}
         type={item.type ?? "button"}
         className={classes}
         onClick={onClick}
@@ -391,6 +399,13 @@ export const ButtonGroup = React.forwardRef<HTMLDivElement, ButtonGroupProps>(fu
         ) : null}
         {item.badge != null ? <Badge count={item.badge} /> : null}
       </button>
+    );
+    return item.tooltip ? (
+      <Tooltip key={item.id} content={item.tooltip}>
+        {button}
+      </Tooltip>
+    ) : (
+      React.cloneElement(button, { key: item.id })
     );
   };
 
@@ -426,6 +441,7 @@ export const ButtonGroup = React.forwardRef<HTMLDivElement, ButtonGroupProps>(fu
   };
 
   return (
+    // biome-ignore lint/a11y/useAriaPropsSupportedByRole: aria-label is paired with the computed group/tablist/navigation role
     <div
       ref={setRefs}
       className={cn(

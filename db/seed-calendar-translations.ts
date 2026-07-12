@@ -22,6 +22,7 @@ import { language as languageTable, translation as translationTable } from "@/db
 const de: Record<string, string> = {
   "breadcrumbs.repertoires": "Repertoires",
   "calendar.createButton": "Neues Ereignis",
+  "calendar.dayCreate": "Ereignis am {date} erstellen",
   "calendar.delete.confirmMessage":
     "Möchten Sie dieses Ereignis wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
   "calendar.delete.confirmTitle": "Ereignis löschen",
@@ -95,6 +96,7 @@ const de: Record<string, string> = {
   "calendar.source.meeting": "Meeting",
   "calendar.title": "Kalender",
   "calendar.weekdayHeaderCreate": "Wöchentliches Ereignis am {day} erstellen",
+  "sidebar.language": "Sprache",
   "common.navigation.repertoires": "Repertoires",
   "createMeeting.accessPolicyAssigned": "Nur zugewiesene Teilnehmer",
   "createMeeting.accessPolicyHelp":
@@ -171,6 +173,7 @@ const de: Record<string, string> = {
 const ua: Record<string, string> = {
   "breadcrumbs.repertoires": "Репертуари",
   "calendar.createButton": "Нова подія",
+  "calendar.dayCreate": "Створити подію на {date}",
   "calendar.delete.confirmMessage":
     "Ви впевнені, що хочете видалити цю подію? Цю дію неможливо скасувати.",
   "calendar.delete.confirmTitle": "Видалити подію",
@@ -243,6 +246,7 @@ const ua: Record<string, string> = {
   "calendar.source.meeting": "Зустріч",
   "calendar.title": "Календар",
   "calendar.weekdayHeaderCreate": "Створити щотижневу подію у {day}",
+  "sidebar.language": "Мова",
   "common.navigation.repertoires": "Репертуари",
   "createMeeting.accessPolicyAssigned": "Лише призначені учасники",
   "createMeeting.accessPolicyHelp":
@@ -317,6 +321,7 @@ const ua: Record<string, string> = {
 const pl: Record<string, string> = {
   "breadcrumbs.repertoires": "Repertuary",
   "calendar.createButton": "Nowe wydarzenie",
+  "calendar.dayCreate": "Utwórz wydarzenie w dniu {date}",
   "calendar.delete.confirmMessage":
     "Czy na pewno chcesz usunąć to wydarzenie? Tej czynności nie można cofnąć.",
   "calendar.delete.confirmTitle": "Usuń wydarzenie",
@@ -390,6 +395,7 @@ const pl: Record<string, string> = {
   "calendar.source.meeting": "Spotkanie",
   "calendar.title": "Kalendarz",
   "calendar.weekdayHeaderCreate": "Utwórz cotygodniowe wydarzenie w {day}",
+  "sidebar.language": "Język",
   "common.navigation.repertoires": "Repertuary",
   "createMeeting.accessPolicyAssigned": "Tylko przypisani uczestnicy",
   "createMeeting.accessPolicyHelp":
