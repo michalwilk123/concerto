@@ -18,7 +18,6 @@ import {
   untilSuffix,
 } from "@/lib/calendar-utils";
 import type { CalendarOccurrence } from "@/lib/types";
-import { useGroupsStore } from "@/stores/groups-store";
 
 interface DayMarking {
   marked?: boolean;
@@ -36,8 +35,6 @@ function todayParts() {
 }
 
 export default function CalendarScreen() {
-  const selectedGroupId = useGroupsStore((s) => s.selectedGroupId);
-
   const [{ year, month }, setVisibleMonth] = useState(todayParts);
   const [occurrences, setOccurrences] = useState<CalendarOccurrence[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -49,8 +46,8 @@ export default function CalendarScreen() {
 
   // Stale-response guard: a request only applies its result if it's still
   // the most recently issued one when it resolves. Without this, switching
-  // groups (or months) while a slow request from the previous
-  // group/month is still in flight can let the stale response overwrite
+  // months while a slow request from the previous month is still in flight
+  // can let the stale response overwrite
   // the newer one's data. Same intent as stores/file-manager-store.ts's
   // isCurrentRequest, adapted to a component-local ref since this state
   // isn't a shared store. Covers both the normal load and pull-to-refresh
@@ -59,13 +56,12 @@ export default function CalendarScreen() {
 
   const load = useCallback(
     async (opts?: { refresh?: boolean }) => {
-      if (!selectedGroupId) return;
       const requestId = ++requestIdRef.current;
       if (opts?.refresh) setIsRefreshing(true);
       else setIsLoading(true);
       setError(null);
       try {
-        const data = await calendarApi.fetchFeed(selectedGroupId, window.from, window.to);
+        const data = await calendarApi.fetchFeed(window.from, window.to);
         if (requestId !== requestIdRef.current) return; // superseded — drop it
         setOccurrences(data);
       } catch (e: any) {
@@ -78,10 +74,10 @@ export default function CalendarScreen() {
         }
       }
     },
-    [selectedGroupId, window],
+    [window],
   );
 
-  // Refetch on group change and on month change (load already depends on both).
+  // Refetch when the visible month changes.
   useEffect(() => {
     void load();
   }, [load]);
@@ -136,19 +132,6 @@ export default function CalendarScreen() {
       .map(([title, data]) => ({ title, data }));
   }, [occurrences, year, month, window]);
 
-  if (!selectedGroupId) {
-    return (
-      <View style={styles.empty}>
-        <Typography variant="titleMd" tone="secondary">
-          No group selected
-        </Typography>
-        <Typography variant="body" tone="tertiary" style={styles.emptySub}>
-          Open the sidebar to select a group
-        </Typography>
-      </View>
-    );
-  }
-
   return (
     <View style={styles.container}>
       {error && (
@@ -186,6 +169,7 @@ export default function CalendarScreen() {
             : until
               ? `${formatTimeLocal(item.start)} · ${until}`
               : formatTimeLocal(item.start);
+          const subtitleWithGroup = `${subtitle} · ${item.groupName}`;
           return (
             <Card interactive padding="md" onPress={() => setSelected(item)} style={styles.row}>
               <View style={[styles.dot, { backgroundColor: colorForOccurrence(item).bg }]} />
@@ -194,7 +178,7 @@ export default function CalendarScreen() {
                   {item.title}
                 </Typography>
                 <Typography variant="caption" tone="tertiary" numberOfLines={1}>
-                  {subtitle}
+                  {subtitleWithGroup}
                 </Typography>
               </View>
             </Card>

@@ -15,9 +15,8 @@ export const calendarApi = {
     return response.json();
   },
 
-  async fetchFeed(groupId: string, from: Date, to: Date): Promise<CalendarOccurrence[]> {
+  async fetchFeed(from: Date, to: Date): Promise<CalendarOccurrence[]> {
     const params = new URLSearchParams({
-      groupId,
       from: from.toISOString(),
       to: to.toISOString(),
     });

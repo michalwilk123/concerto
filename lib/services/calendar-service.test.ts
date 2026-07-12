@@ -13,7 +13,7 @@ import {
   deleteEventOccurrence,
   EVENT_COLORS,
   expandEventOccurrences,
-  getExpandedGroupEvents,
+  getExpandedEventsForGroups,
   isValidDurationMinutes,
   isValidEventColor,
   MAX_DURATION_MINUTES,
@@ -1022,7 +1022,7 @@ test("edit scope 'following' on a NON-recurring event updates in place instead o
 
 // ─── C2 regression: one malformed stored rrule must not 500 the whole feed ─
 
-test("getExpandedGroupEvents: a malformed stored rrule on one event is skipped, the rest of the feed still returns (C2)", async () => {
+test("getExpandedEventsForGroups: a malformed stored rrule on one event is skipped, the rest of the feed still returns (C2)", async () => {
   const good = await createEvent({
     groupId: FIXTURE_GROUP_ID,
     title: uniqueId("Good event"),
@@ -1050,8 +1050,8 @@ test("getExpandedGroupEvents: a malformed stored rrule on one event is skipped, 
   });
 
   try {
-    const occs = await getExpandedGroupEvents(
-      FIXTURE_GROUP_ID,
+    const occs = await getExpandedEventsForGroups(
+      [FIXTURE_GROUP_ID],
       new Date("2026-02-25T00:00:00Z"),
       new Date("2026-03-10T00:00:00Z"),
     );
@@ -1070,9 +1070,11 @@ test("getExpandedGroupEvents: a malformed stored rrule on one event is skipped, 
   }
 });
 
-test("getExpandedGroupEvents: only returns events for the requested group (no general/platform-wide events exist anymore)", async () => {
+test("getExpandedEventsForGroups: combines requested groups without exposing other groups", async () => {
   const otherGroupId = uniqueId("test-group-other");
+  const excludedGroupId = uniqueId("test-group-excluded");
   await db.insert(groupTable).values({ id: otherGroupId, name: uniqueId("Other group") });
+  await db.insert(groupTable).values({ id: excludedGroupId, name: uniqueId("Excluded group") });
 
   const inFixtureGroup = await createEvent({
     groupId: FIXTURE_GROUP_ID,
@@ -1092,20 +1094,106 @@ test("getExpandedGroupEvents: only returns events for the requested group (no ge
     color: DEFAULT_EVENT_COLOR,
     timezone: "UTC",
   });
+  const excluded = await createEvent({
+    groupId: excludedGroupId,
+    title: uniqueId("Excluded event"),
+    type: "other",
+    startAt: new Date("2026-04-01T10:00:00Z"),
+    durationMinutes: 60,
+    color: DEFAULT_EVENT_COLOR,
+    timezone: "UTC",
+  });
 
   try {
-    const occs = await getExpandedGroupEvents(
-      FIXTURE_GROUP_ID,
+    const occs = await getExpandedEventsForGroups(
+      [FIXTURE_GROUP_ID, otherGroupId],
       new Date("2026-03-25T00:00:00Z"),
       new Date("2026-04-10T00:00:00Z"),
     );
     assert.ok(occs.some((o) => o.eventId === inFixtureGroup.id));
-    assert.ok(occs.every((o) => o.eventId !== inOtherGroup.id));
-    assert.ok(occs.every((o) => o.groupId === FIXTURE_GROUP_ID));
+    assert.ok(occs.some((o) => o.eventId === inOtherGroup.id));
+    assert.ok(occs.every((o) => o.eventId !== excluded.id));
+    assert.ok(occs.every((o) => [FIXTURE_GROUP_ID, otherGroupId].includes(o.groupId)));
     assert.ok(occs.every((o) => o.source === "group_event"));
   } finally {
     await cleanupEvent(inFixtureGroup.id);
     await cleanupEvent(inOtherGroup.id);
+    await cleanupEvent(excluded.id);
     await db.delete(groupTable).where(eq(groupTable.id, otherGroupId));
+    await db.delete(groupTable).where(eq(groupTable.id, excludedGroupId));
+  }
+});
+
+test("getExpandedEventsForGroups: includes a non-recurring event moved into the window by an exception", async () => {
+  const originalStart = new Date("2026-01-10T10:00:00Z");
+  const movedStart = new Date("2026-07-10T10:00:00Z");
+  const event = await createEvent({
+    groupId: FIXTURE_GROUP_ID,
+    title: uniqueId("Moved into window"),
+    type: "other",
+    startAt: originalStart,
+    durationMinutes: 60,
+    color: DEFAULT_EVENT_COLOR,
+    timezone: "UTC",
+  });
+
+  try {
+    await updateEventOccurrence({
+      eventId: event.id,
+      scope: "this",
+      occurrenceStart: originalStart,
+      fields: { startAt: movedStart },
+    });
+
+    const occurrences = await getExpandedEventsForGroups(
+      [FIXTURE_GROUP_ID],
+      new Date("2026-07-01T00:00:00Z"),
+      new Date("2026-08-01T00:00:00Z"),
+    );
+    const moved = occurrences.find((occurrence) => occurrence.eventId === event.id);
+    assert.ok(moved, "the moved occurrence should survive the SQL candidate filter");
+    assert.equal(moved.start.getTime(), movedStart.getTime());
+    assert.equal(moved.occurrenceStart.getTime(), originalStart.getTime());
+  } finally {
+    await cleanupEvent(event.id);
+  }
+});
+
+test("getExpandedEventsForGroups: includes a recurring occurrence moved far into the window", async () => {
+  const originalStart = new Date("2026-01-07T10:00:00Z");
+  const movedStart = new Date("2026-07-10T10:00:00Z");
+  const event = await createEvent({
+    groupId: FIXTURE_GROUP_ID,
+    title: uniqueId("Recurring moved into window"),
+    type: "other",
+    startAt: originalStart,
+    durationMinutes: 60,
+    color: DEFAULT_EVENT_COLOR,
+    timezone: "UTC",
+    rrule: "FREQ=WEEKLY;COUNT=1",
+  });
+
+  try {
+    await updateEventOccurrence({
+      eventId: event.id,
+      scope: "this",
+      occurrenceStart: originalStart,
+      fields: { startAt: movedStart },
+    });
+
+    const occurrences = await getExpandedEventsForGroups(
+      [FIXTURE_GROUP_ID],
+      new Date("2026-07-01T00:00:00Z"),
+      new Date("2026-08-01T00:00:00Z"),
+    );
+    const moved = occurrences.find((occurrence) => occurrence.eventId === event.id);
+    assert.ok(
+      moved,
+      "the moved recurring occurrence should be considered outside its RRULE window",
+    );
+    assert.equal(moved.start.getTime(), movedStart.getTime());
+    assert.equal(moved.occurrenceStart.getTime(), originalStart.getTime());
+  } finally {
+    await cleanupEvent(event.id);
   }
 });

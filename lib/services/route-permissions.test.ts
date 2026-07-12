@@ -58,12 +58,62 @@ test("meeting create route requires group teacher", () => {
   assert.ok(src.includes("requireGroupTeacher"), "meeting create should require teacher");
 });
 
-test("calendar feed route requires group membership", () => {
+test("calendar feed derives all accessible groups from the authenticated user", () => {
   const src = readRoute("app/api/calendar/route.ts");
-  assert.ok(src.includes("requireGroupMember"), "calendar feed should use requireGroupMember");
+  assert.ok(src.includes("requireAuth"), "calendar feed should require an authenticated user");
   assert.ok(
-    !src.includes("requireGroupTeacher") && !src.includes("requireAdmin"),
-    "calendar feed is read-only and should not require elevated access",
+    src.includes('session.user.role === "admin"') && src.includes("groupMember.userId"),
+    "admins should see all groups and other users only their memberships",
+  );
+  assert.ok(
+    !src.includes('searchParams.get("groupId")'),
+    "calendar scope must not come from a caller-provided groupId",
+  );
+  assert.ok(
+    src.includes("inArray(meeting.groupId, teacherGroupIds)"),
+    "teachers should see every scheduled meeting in groups they teach",
+  );
+  assert.ok(
+    src.includes('inArray(meeting.accessPolicy, ["link", "signed_in"])') &&
+      src.includes("inArray(meeting.groupId, groupIds)"),
+    "members should see link and signed-in meetings only in their groups",
+  );
+  assert.ok(
+    src.includes('eq(meeting.accessPolicy, "assigned")') &&
+      src.includes("eq(meetingParticipant.userId, session.user.id)"),
+    "assigned meetings should require a direct participant assignment even outside memberships",
+  );
+  assert.ok(
+    src.includes("lt(meeting.scheduledStart, window.to)") &&
+      src.includes("gte(meeting.scheduledStart, earliestOverlappingMeetingStart)"),
+    "the meeting query should bound candidates to possible overlaps with the requested window",
+  );
+
+  const service = readRoute("lib/services/calendar-service.ts");
+  assert.ok(
+    service.includes("lt(calendarEvent.startAt, winTo)") &&
+      service.includes("gte(calendarEvent.startAt, earliestOverlappingStart)"),
+    "the event query should avoid loading non-recurring history outside possible overlap",
+  );
+});
+
+test("calendar creation is offered for manageable groups and submits the selected group", () => {
+  const panel = readRoute("components/calendar/CalendarPanel.tsx");
+  const form = readRoute("components/calendar/EventFormModal.tsx");
+  assert.ok(
+    panel.includes("const canCreate = manageableGroups.length > 0"),
+    "creation should be available when the viewer manages at least one group",
+  );
+  assert.ok(
+    form.includes('mode === "create" && (') &&
+      form.includes("manageableGroups.map((group)") &&
+      form.includes("setSelectedGroupId(value)"),
+    "create mode should render a group selector limited to manageable groups",
+  );
+  assert.ok(
+    form.includes("groupId: selectedGroupId") &&
+      form.includes("manageableGroups.some((group) => group.id === selectedGroupId)"),
+    "the selected group should be validated and submitted",
   );
 });
 

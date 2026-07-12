@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray } from "drizzle-orm";
+import { and, eq, exists, gte, inArray, isNotNull, lt, or } from "drizzle-orm";
 import { DateTime, IANAZone } from "luxon";
 import { nanoid } from "nanoid";
 import type { Options as RRuleOptions } from "rrule";
@@ -254,7 +254,29 @@ export function expandEventOccurrences(
   const { from: winFrom, to: winTo } = clampWindow(from, to);
   const exceptionsByStart = new Map(exceptions.map((e) => [e.occurrenceStart.getTime(), e]));
 
-  const originalStarts = computeOriginalOccurrenceStarts(event, winFrom, winTo);
+  const originalStartsByTime = new Map(
+    computeOriginalOccurrenceStarts(event, winFrom, winTo).map((start) => [start.getTime(), start]),
+  );
+  for (const exception of exceptions) {
+    if (exception.isCancelled || !exception.newStartAt) continue;
+    const durationMinutes = exception.newDurationMinutes ?? event.durationMinutes;
+    const movedEnd = new Date(exception.newStartAt.getTime() + durationMinutes * 60_000);
+    if (!intersectsWindow(exception.newStartAt, movedEnd, winFrom, winTo)) continue;
+
+    const validationFrom = new Date(exception.occurrenceStart.getTime() - FLOATING_PAD_MS);
+    const validationTo = new Date(exception.occurrenceStart.getTime() + FLOATING_PAD_MS);
+    const isActualOccurrence = computeOriginalOccurrenceStarts(
+      event,
+      validationFrom,
+      validationTo,
+    ).some((start) => start.getTime() === exception.occurrenceStart.getTime());
+    if (isActualOccurrence) {
+      originalStartsByTime.set(exception.occurrenceStart.getTime(), exception.occurrenceStart);
+    }
+  }
+  const originalStarts = [...originalStartsByTime.values()].sort(
+    (a, b) => a.getTime() - b.getTime(),
+  );
 
   const occurrences: Occurrence[] = [];
   for (const occurrenceStart of originalStarts) {
@@ -292,18 +314,52 @@ export function expandEventOccurrences(
 
 // ─── Feed ───────────────────────────────────────────────────────────────────
 
-// Fetches + expands all calendarEvents for a group within [from, to). Does
+// Fetches + expands all calendarEvents for the requested groups within [from, to). Does
 // NOT include meetings — the caller (the /api/calendar route) reads those
 // straight from the `meeting` table since that's a read-only cross-cutting
 // concern, not owned by this service.
-export async function getExpandedGroupEvents(
-  groupId: string,
+export async function getExpandedEventsForGroups(
+  groupIds: string[],
   from: Date,
   to: Date,
 ): Promise<Occurrence[]> {
   const { from: winFrom, to: winTo } = clampWindow(from, to);
 
-  const events = await db.select().from(calendarEvent).where(eq(calendarEvent.groupId, groupId));
+  if (groupIds.length === 0) return [];
+
+  const earliestOverlappingStart = new Date(winFrom.getTime() - MAX_DURATION_MINUTES * 60_000);
+  const movedExceptionInWindow = exists(
+    db
+      .select({ id: calendarEventException.id })
+      .from(calendarEventException)
+      .where(
+        and(
+          eq(calendarEventException.eventId, calendarEvent.id),
+          eq(calendarEventException.isCancelled, false),
+          isNotNull(calendarEventException.newStartAt),
+          lt(calendarEventException.newStartAt, winTo),
+          gte(calendarEventException.newStartAt, earliestOverlappingStart),
+        ),
+      ),
+  );
+  const events = await db
+    .select()
+    .from(calendarEvent)
+    .where(
+      and(
+        inArray(calendarEvent.groupId, groupIds),
+        or(
+          and(
+            lt(calendarEvent.startAt, winTo),
+            or(
+              isNotNull(calendarEvent.rrule),
+              gte(calendarEvent.startAt, earliestOverlappingStart),
+            ),
+          ),
+          movedExceptionInWindow,
+        ),
+      ),
+    );
 
   if (events.length === 0) return [];
 

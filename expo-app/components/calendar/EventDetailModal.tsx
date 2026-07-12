@@ -71,6 +71,8 @@ export function EventDetailModal({ occurrence, onClose }: EventDetailModalProps)
         </View>
 
         <ScrollView contentContainerStyle={styles.body}>
+          <DetailRow label="Group">{occurrence.groupName}</DetailRow>
+
           <DetailRow label="Date">{formatOccurrenceDateRange(occurrence)}</DetailRow>
 
           <DetailRow label="Duration">

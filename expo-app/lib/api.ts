@@ -151,11 +151,10 @@ export const audioApi = {
 };
 
 export const calendarApi = {
-  /** GET /api/calendar?groupId=&from=&to= — read-only, expanded occurrences
+  /** GET /api/calendar?from=&to= — read-only, expanded occurrences
    *  sorted by start (see app/api/calendar/route.ts on the web side). */
-  fetchFeed: (groupId: string, from: Date, to: Date) => {
+  fetchFeed: (from: Date, to: Date) => {
     const params = new URLSearchParams({
-      groupId,
       from: from.toISOString(),
       to: to.toISOString(),
     });

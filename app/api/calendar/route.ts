@@ -1,12 +1,24 @@
-import { and, eq, isNotNull } from "drizzle-orm";
+import {
+  and,
+  eq,
+  exists,
+  getTableColumns,
+  gte,
+  inArray,
+  isNotNull,
+  lt,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { meeting } from "@/db/schema";
-import { requireGroupMember } from "@/lib/auth-helpers";
+import { group, groupMember, meeting, meetingParticipant } from "@/db/schema";
+import { requireAuth } from "@/lib/auth-helpers";
 import {
   clampWindow,
   DEFAULT_EVENT_COLOR,
-  getExpandedGroupEvents,
+  getExpandedEventsForGroups,
 } from "@/lib/services/calendar-service";
 
 // Default duration used to display a scheduled meeting on the calendar when
@@ -14,11 +26,6 @@ import {
 const DEFAULT_MEETING_DISPLAY_DURATION_MINUTES = 60;
 
 export async function GET(request: NextRequest) {
-  const groupId = request.nextUrl.searchParams.get("groupId");
-  if (!groupId) {
-    return NextResponse.json({ error: "groupId is required" }, { status: 400 });
-  }
-
   const fromParam = request.nextUrl.searchParams.get("from");
   const toParam = request.nextUrl.searchParams.get("to");
   if (!fromParam || !toParam) {
@@ -42,16 +49,71 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: message }, { status: 400 });
   }
 
-  const { error } = await requireGroupMember(groupId);
+  const { error, session } = await requireAuth();
   if (error) return error;
 
   try {
+    const memberships =
+      session.user.role === "admin"
+        ? await db
+            .select({ id: group.id, name: group.name, role: sql<string | null>`null` })
+            .from(group)
+        : await db
+            .select({ id: groupMember.groupId, name: group.name, role: groupMember.role })
+            .from(groupMember)
+            .innerJoin(group, eq(groupMember.groupId, group.id))
+            .where(eq(groupMember.userId, session.user.id));
+    const groupIds = memberships.map(({ id }) => id);
+    const groupNames = new Map(memberships.map(({ id, name }) => [id, name]));
+    const teacherGroupIds = memberships
+      .filter(({ role }) => role === "teacher")
+      .map(({ id }) => id);
+
+    const assignedToUser = and(
+      eq(meeting.accessPolicy, "assigned"),
+      exists(
+        db
+          .select({ id: meetingParticipant.id })
+          .from(meetingParticipant)
+          .where(
+            and(
+              eq(meetingParticipant.meetingId, meeting.id),
+              eq(meetingParticipant.userId, session.user.id),
+            ),
+          ),
+      ),
+    ) as SQL;
+    const meetingAccessConditions: SQL[] = [assignedToUser];
+    if (teacherGroupIds.length > 0) {
+      meetingAccessConditions.push(inArray(meeting.groupId, teacherGroupIds));
+    }
+    if (groupIds.length > 0) {
+      meetingAccessConditions.push(
+        and(
+          inArray(meeting.groupId, groupIds),
+          inArray(meeting.accessPolicy, ["link", "signed_in"]),
+        ) as SQL,
+      );
+    }
+
+    const earliestOverlappingMeetingStart = new Date(window.from.getTime() - 1440 * 60_000);
+    const scheduledInWindow = and(
+      isNotNull(meeting.scheduledStart),
+      lt(meeting.scheduledStart, window.to),
+      gte(meeting.scheduledStart, earliestOverlappingMeetingStart),
+    );
+    const meetingWhere =
+      session.user.role === "admin"
+        ? scheduledInWindow
+        : and(scheduledInWindow, or(...meetingAccessConditions));
+
     const [eventOccurrences, scheduledMeetings] = await Promise.all([
-      getExpandedGroupEvents(groupId, window.from, window.to),
+      getExpandedEventsForGroups(groupIds, window.from, window.to),
       db
-        .select()
+        .select({ ...getTableColumns(meeting), groupName: group.name })
         .from(meeting)
-        .where(and(eq(meeting.groupId, groupId), isNotNull(meeting.scheduledStart))),
+        .innerJoin(group, eq(meeting.groupId, group.id))
+        .where(meetingWhere),
     ]);
 
     const meetingOccurrences = scheduledMeetings
@@ -76,6 +138,7 @@ export async function GET(request: NextRequest) {
           isRecurring: false,
           timezone: m.scheduleTimezone,
           groupId: m.groupId,
+          groupName: m.groupName,
           source: "meeting" as const,
           accessPolicy: m.accessPolicy,
           requiresApproval: m.requiresApproval,
@@ -86,7 +149,11 @@ export async function GET(request: NextRequest) {
           occ.start.getTime() < window.to.getTime() && occ.end.getTime() > window.from.getTime(),
       );
 
-    const combined = [...eventOccurrences, ...meetingOccurrences].sort(
+    const namedEventOccurrences = eventOccurrences.map((occurrence) => ({
+      ...occurrence,
+      groupName: groupNames.get(occurrence.groupId) as string,
+    }));
+    const combined = [...namedEventOccurrences, ...meetingOccurrences].sort(
       (a, b) => a.start.getTime() - b.start.getTime(),
     );
 

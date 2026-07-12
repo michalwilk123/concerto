@@ -157,6 +157,7 @@ export interface CalendarOccurrence {
   isRecurring: boolean;
   timezone: string;
   groupId: string;
+  groupName: string;
   source: CalendarSource;
   // Only present when source === "meeting".
   accessPolicy?: AccessPolicy;

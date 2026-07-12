@@ -19,6 +19,7 @@ import { HelpTip } from "@/components/ui/tooltip";
 import { Typography } from "@/components/ui/typography";
 import { useTranslation } from "@/hooks/useTranslation";
 import { meetingsApi } from "@/lib/api-client";
+import type { Group } from "@/types/group";
 import type { Meeting } from "@/types/meeting";
 import { calendarApi } from "./calendar-api";
 import {
@@ -100,6 +101,7 @@ interface EventFormModalProps {
   open: boolean;
   onClose: () => void;
   groupId: string;
+  manageableGroups: Group[];
   mode: "create" | "edit";
   /** Ignored in create mode; defaults to "all" when editing a non-recurring event. */
   scope: EditScope;
@@ -115,6 +117,7 @@ export function EventFormModal({
   open,
   onClose,
   groupId,
+  manageableGroups,
   mode,
   scope,
   occurrence,
@@ -128,6 +131,7 @@ export function EventFormModal({
           key={`${mode}-${occurrence?.eventId ?? "new"}-${occurrence?.occurrenceStart ?? ""}-${scope}-${prefill?.date ?? ""}-${prefill?.time ?? ""}`}
           onClose={onClose}
           groupId={groupId}
+          manageableGroups={manageableGroups}
           mode={mode}
           scope={scope}
           occurrence={occurrence ?? null}
@@ -142,6 +146,7 @@ export function EventFormModal({
 function EventFormContent({
   onClose,
   groupId,
+  manageableGroups,
   mode,
   scope,
   occurrence,
@@ -150,6 +155,7 @@ function EventFormContent({
 }: {
   onClose: () => void;
   groupId: string;
+  manageableGroups: Group[];
   mode: "create" | "edit";
   scope: EditScope;
   occurrence: CalendarOccurrence | null;
@@ -157,6 +163,11 @@ function EventFormContent({
   onSaved: () => void;
 }) {
   const { t } = useTranslation();
+  const [selectedGroupId, setSelectedGroupId] = useState(() =>
+    mode === "edit" || manageableGroups.some((group) => group.id === groupId)
+      ? groupId
+      : (manageableGroups[0]?.id ?? ""),
+  );
 
   const scopeThis = mode === "edit" && scope === "this";
   // Fields the backend cannot apply to a single occurrence exception (see
@@ -255,9 +266,10 @@ function EventFormContent({
   // Fetched once per mounted form instance.
   useEffect(() => {
     let cancelled = false;
+    setMeetings([]);
     setMeetingsLoading(true);
     meetingsApi
-      .list(groupId)
+      .list(selectedGroupId)
       .then((list) => {
         if (!cancelled) setMeetings(list);
       })
@@ -271,7 +283,7 @@ function EventFormContent({
     return () => {
       cancelled = true;
     };
-  }, [groupId]);
+  }, [selectedGroupId]);
 
   // "Last date" must always fall on the start date's own weekday — if the
   // start date's weekday changes (user edits it) while a last date is
@@ -304,6 +316,10 @@ function EventFormContent({
       setError(t("calendar.form.error.titleRequired"));
       return;
     }
+    if (mode === "create" && !manageableGroups.some((group) => group.id === selectedGroupId)) {
+      setError(t("calendar.form.error.generic"));
+      return;
+    }
 
     setSaving(true);
     setError(null);
@@ -316,7 +332,7 @@ function EventFormContent({
           title: title.trim(),
           description: trimmedDescription,
           type: DEFAULT_EVENT_TYPE,
-          groupId,
+          groupId: selectedGroupId,
           start,
           durationMinutes,
           color,
@@ -371,7 +387,9 @@ function EventFormContent({
       label: saving ? t("calendar.form.saving") : t("calendar.form.save"),
       tone: "primary",
       loading: saving,
-      disabled: !title.trim(),
+      disabled:
+        !title.trim() ||
+        (mode === "create" && !manageableGroups.some((group) => group.id === selectedGroupId)),
       onClick: handleSubmit,
     },
   ];
@@ -426,6 +444,34 @@ function EventFormContent({
           gap: 16,
         }}
       >
+        {mode === "create" && (
+          <Field label={t("sidebar.group")} htmlFor="calendar-event-group" required>
+            <Select
+              value={selectedGroupId}
+              onValueChange={(value) => {
+                setSelectedGroupId(value);
+                setMeetingId(null);
+              }}
+            >
+              <SelectTrigger
+                id="calendar-event-group"
+                aria-label={t("sidebar.group")}
+                aria-required="true"
+                className="w-full"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {manageableGroups.map((group) => (
+                  <SelectItem key={group.id} value={group.id}>
+                    {group.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+        )}
+
         <Field label={t("calendar.form.titleLabel")} required>
           <TextInput
             value={title}

@@ -15,12 +15,12 @@ export async function GET() {
   // Admin sees all groups
   if (session.user.role === "admin") {
     const groups = await db.select({ ...getTableColumns(group), memberCount }).from(group);
-    return NextResponse.json(groups);
+    return NextResponse.json(groups.map((item) => ({ ...item, myRole: null })));
   }
 
   // Regular users see only their groups
   const memberships = await db
-    .select({ ...getTableColumns(group), memberCount })
+    .select({ ...getTableColumns(group), memberCount, myRole: groupMember.role })
     .from(groupMember)
     .innerJoin(group, eq(groupMember.groupId, group.id))
     .where(eq(groupMember.userId, session.user.id));

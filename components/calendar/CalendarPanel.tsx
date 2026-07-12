@@ -9,6 +9,7 @@ import { ButtonGroup, type ButtonGroupItem } from "@/components/ui/button-group"
 import { HelpTip } from "@/components/ui/tooltip";
 import { Typography } from "@/components/ui/typography";
 import { useTranslation } from "@/hooks/useTranslation";
+import type { Group } from "@/types/group";
 import { calendarApi } from "./calendar-api";
 import { firstDayOfWeek, intlLocale } from "./calendar-locale";
 import { EditScopeDialog } from "./EditScopeDialog";
@@ -19,8 +20,8 @@ import type { CalendarOccurrence, EditScope } from "./types";
 
 interface CalendarPanelProps {
   groupId: string;
-  /** Teacher or admin of this group — may create/edit/delete calendar events. */
-  isPrivileged: boolean;
+  /** Groups where the viewer may create/edit/delete events. */
+  manageableGroups: Group[];
 }
 
 interface FormState {
@@ -48,7 +49,7 @@ const DEFAULT_FORM_STATE: FormState = {
   prefill: null,
 };
 
-export function CalendarPanel({ groupId, isPrivileged }: CalendarPanelProps) {
+export function CalendarPanel({ groupId, manageableGroups }: CalendarPanelProps) {
   const { t, currentLanguage } = useTranslation();
   const firstDay = useMemo(() => firstDayOfWeek(currentLanguage), [currentLanguage]);
 
@@ -69,6 +70,12 @@ export function CalendarPanel({ groupId, isPrivileged }: CalendarPanelProps) {
   );
 
   const rangeRef = useRef<{ from: Date; to: Date } | null>(null);
+  const requestIdRef = useRef(0);
+  const manageableGroupIds = useMemo(
+    () => new Set(manageableGroups.map((group) => group.id)),
+    [manageableGroups],
+  );
+  const canCreate = manageableGroups.length > 0;
 
   // The padded 6-week grid range (adjacent-month days included) — the feed
   // is fetched for exactly this window so every rendered day has its events.
@@ -81,16 +88,25 @@ export function CalendarPanel({ groupId, isPrivileged }: CalendarPanelProps) {
 
   const fetchRange = useCallback(
     (from: Date, to: Date) => {
+      const requestId = ++requestIdRef.current;
       rangeRef.current = { from, to };
       setLoading(true);
       setLoadError(null);
       calendarApi
-        .fetchFeed(groupId, from, to)
-        .then(setOccurrences)
-        .catch((e) => setLoadError(e instanceof Error ? e.message : t("calendar.loadFailed")))
-        .finally(() => setLoading(false));
+        .fetchFeed(from, to)
+        .then((nextOccurrences) => {
+          if (requestId === requestIdRef.current) setOccurrences(nextOccurrences);
+        })
+        .catch((e) => {
+          if (requestId === requestIdRef.current) {
+            setLoadError(e instanceof Error ? e.message : t("calendar.loadFailed"));
+          }
+        })
+        .finally(() => {
+          if (requestId === requestIdRef.current) setLoading(false);
+        });
     },
-    [groupId, t],
+    [t],
   );
 
   const refetch = useCallback(() => {
@@ -98,8 +114,8 @@ export function CalendarPanel({ groupId, isPrivileged }: CalendarPanelProps) {
     if (range) fetchRange(range.from, range.to);
   }, [fetchRange]);
 
-  // Re-fetches whenever the group or the visible month (-> grid range)
-  // changes. Keyed off the millisecond values (not the DateTime objects,
+  // Re-fetches whenever the visible month (-> grid range) changes. Keyed off
+  // the millisecond values (not the DateTime objects,
   // which are recreated every render) so this doesn't re-run needlessly.
   // biome-ignore lint/correctness/useExhaustiveDependencies: rangeFrom/rangeTo are derived from visibleMonth/firstDay every render — their millis (already in the dep array) are the real trigger
   useEffect(() => {
@@ -107,14 +123,14 @@ export function CalendarPanel({ groupId, isPrivileged }: CalendarPanelProps) {
   }, [fetchRange, rangeFrom.toMillis(), rangeTo.toMillis()]);
 
   const canManageOccurrence = useCallback(
-    (occ: CalendarOccurrence) => isPrivileged && occ.source !== "meeting",
-    [isPrivileged],
+    (occ: CalendarOccurrence) => occ.source !== "meeting" && manageableGroupIds.has(occ.groupId),
+    [manageableGroupIds],
   );
 
   const openCreate = () => setFormState({ ...DEFAULT_FORM_STATE, open: true });
 
   const openCreateFromDay = (day: DateTime) => {
-    if (!isPrivileged) return;
+    if (!canCreate) return;
     setFormState({
       ...DEFAULT_FORM_STATE,
       open: true,
@@ -133,7 +149,7 @@ export function CalendarPanel({ groupId, isPrivileged }: CalendarPanelProps) {
   };
 
   const openCreateFromWeekdayHeader = (jsWeekday: number) => {
-    if (!isPrivileged) return;
+    if (!canCreate) return;
     const day = firstWeekdayOfVisibleMonth(jsWeekday);
     setFormState({
       ...DEFAULT_FORM_STATE,
@@ -236,7 +252,7 @@ export function CalendarPanel({ groupId, isPrivileged }: CalendarPanelProps) {
           </Typography>
           <HelpTip label={t("calendar.help.label")} content={t("calendar.help.content")} />
         </div>
-        {isPrivileged && (
+        {canCreate && (
           <Button variant="primary" size="sm" iconStart={<Plus size={16} />} onClick={openCreate}>
             {t("calendar.createButton")}
           </Button>
@@ -263,7 +279,7 @@ export function CalendarPanel({ groupId, isPrivileged }: CalendarPanelProps) {
         <MonthGrid
           visibleMonth={visibleMonth}
           occurrences={occurrences}
-          isPrivileged={isPrivileged}
+          isPrivileged={canCreate}
           locale={currentLanguage}
           firstDay={firstDay}
           onDayClick={openCreateFromDay}
@@ -287,7 +303,8 @@ export function CalendarPanel({ groupId, isPrivileged }: CalendarPanelProps) {
       <EventFormModal
         open={formState.open}
         onClose={() => setFormState((prev) => ({ ...prev, open: false }))}
-        groupId={groupId}
+        groupId={formState.occurrence?.groupId ?? groupId}
+        manageableGroups={manageableGroups}
         mode={formState.mode}
         scope={formState.scope}
         occurrence={formState.occurrence}

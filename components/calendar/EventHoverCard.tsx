@@ -70,6 +70,9 @@ export function EventHoverCard({ occurrence, locale, children }: EventHoverCardP
             />
             <div style={{ minWidth: 0, flex: 1, display: "flex", flexDirection: "column", gap: 4 }}>
               <div style={{ fontWeight: 600, wordBreak: "break-word" }}>{occurrence.title}</div>
+              <div style={{ color: "var(--text-tertiary)", fontSize: "0.8rem" }}>
+                {occurrence.groupName}
+              </div>
               <div style={{ color: "var(--text-secondary)" }}>{dateLine}</div>
               <div style={{ color: "var(--text-secondary)" }}>{timeLine}</div>
               {occurrence.isRecurring && (

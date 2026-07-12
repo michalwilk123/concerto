@@ -99,6 +99,8 @@ export function EventDetailModal({
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <DetailRow label={t("sidebar.group")}>{occurrence.groupName}</DetailRow>
+
           <DetailRow icon={<CalendarDays size={16} />} label={t("calendar.detail.date")}>
             {formatDateTimeRange(occurrence, currentLanguage)}
           </DetailRow>

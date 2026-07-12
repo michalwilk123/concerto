@@ -86,13 +86,6 @@ export function DashboardSidebar({
       onClick: () => navigate(buildDashboardUrl(groupId)),
     },
     {
-      id: "calendar",
-      label: t("calendar.navLabel"),
-      tooltip: t("calendar.navLabel"),
-      icon: <Calendar size={18} />,
-      onClick: () => navigate(buildDashboardUrl(groupId, { tab: "calendar" })),
-    },
-    {
       id: "meetings",
       label: t("common.navigation.meetings"),
       tooltip: t("common.navigation.meetings"),
@@ -213,6 +206,29 @@ export function DashboardSidebar({
           />
         </div>
       </nav>
+
+      <div
+        style={{
+          padding: "12px 8px",
+          borderTop: "1px solid var(--border-subtle)",
+        }}
+      >
+        <ButtonGroup
+          variant="nav"
+          orientation="vertical"
+          collapse="never"
+          activeId={activeItem}
+          items={[
+            {
+              id: "calendar",
+              label: t("calendar.navLabel"),
+              tooltip: t("calendar.navLabel"),
+              icon: <Calendar size={18} />,
+              onClick: () => navigate(buildDashboardUrl(groupId, { tab: "calendar" })),
+            },
+          ]}
+        />
+      </div>
 
       <div style={{ padding: "0 20px" }}>
         <div

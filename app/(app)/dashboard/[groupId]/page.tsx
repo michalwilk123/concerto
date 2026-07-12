@@ -21,9 +21,11 @@ import { useRouter } from "@/i18n/navigation";
 import { filesApi, foldersApi, groupsApi } from "@/lib/api-client";
 import { useSession } from "@/lib/auth-client";
 import { buildDashboardUrl, normalizeDashboardTab } from "@/lib/dashboard-url";
+import { listGroupsCached } from "@/lib/groups-cache";
 import { logger } from "@/lib/logger";
 import { useFileManagerStore } from "@/stores/file-manager-store";
 import type { FolderDoc } from "@/types/files";
+import type { Group } from "@/types/group";
 
 type MeetingSidebarTab = "chat" | "files" | "recordings";
 
@@ -78,6 +80,7 @@ export default function DashboardGroupPage() {
   // must not see privileged controls, and a global student who is this
   // group's 'teacher' must see them.
   const [myRole, setMyRole] = useState<"teacher" | "student" | null>(null);
+  const [manageableGroups, setManageableGroups] = useState<Group[]>([]);
   // The default ("Welcome") onboarding group is read-only for everyone except
   // admins. For normal groups, admins and this group's own teachers keep
   // their privileges.
@@ -125,6 +128,24 @@ export default function DashboardGroupPage() {
       cancelled = true;
     };
   }, [groupId, user]);
+
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    listGroupsCached()
+      .then((groups) => {
+        if (cancelled) return;
+        setManageableGroups(
+          groups.filter((item) => isAdmin || (item.myRole === "teacher" && !item.isDefault)),
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setManageableGroups([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin, user]);
 
   // Sync groupId to store. While a meeting is selected its sidebar panel owns the
   // (single-context) file store, so skip group sync until the meeting is deselected.
@@ -281,7 +302,7 @@ export default function DashboardGroupPage() {
         ) : activeTab === "calendar" ? (
           <div style={{ flex: 1, overflow: "auto", padding: isMobile ? 12 : 24 }}>
             <div style={{ maxWidth: 1200, margin: "0 auto" }}>
-              <CalendarPanel groupId={groupId} isPrivileged={isPrivileged} />
+              <CalendarPanel groupId={groupId} manageableGroups={manageableGroups} />
             </div>
           </div>
         ) : activeTab === "audio" ? (
