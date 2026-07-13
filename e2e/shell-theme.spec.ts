@@ -1,8 +1,10 @@
 import { expect, test } from "@playwright/test";
 
-const DARK_SECONDARY = "rgb(30, 30, 36)";
-const DARK_TERTIARY = "rgb(40, 40, 48)";
-const DARK_ELEVATED = "rgb(46, 46, 54)";
+const DARK_SECONDARY = "rgb(26, 25, 27)";
+const DARK_TERTIARY = "rgb(43, 41, 45)";
+const DARK_ELEVATED = "rgb(50, 48, 53)";
+const DARK_BORDER = "rgb(73, 71, 78)";
+const DARK_MUTED_TEXT = "rgb(181, 178, 188)";
 
 for (const rootTheme of ["light", "dark"] as const) {
   test(`the application shell stays dark when the workspace theme is ${rootTheme}`, async ({
@@ -22,11 +24,21 @@ for (const rootTheme of ["light", "dark"] as const) {
     await expect(header).toHaveAttribute("data-theme-scope", "dark");
     await expect(sidebar).toBeVisible({ timeout: 30_000 });
     await expect(sidebar).toHaveAttribute("data-theme-scope", "dark");
+
+    const headerBox = await header.boundingBox();
+    const sidebarBox = await sidebar.boundingBox();
+    const viewport = page.viewportSize();
+    expect(headerBox?.height).toBe(64);
+    expect(sidebarBox?.y).toBe(64);
+    expect(sidebarBox && viewport && sidebarBox.y + sidebarBox.height).toBeLessThanOrEqual(
+      viewport?.height ?? 0,
+    );
+
     await expect
       .poll(() =>
         header.evaluate((element) => getComputedStyle(element).getPropertyValue("--bg-secondary")),
       )
-      .toBe("#1e1e24");
+      .toBe("#1a191b");
     await expect
       .poll(() => sidebar.evaluate((element) => getComputedStyle(element).backgroundColor))
       .toBe(DARK_SECONDARY);
@@ -37,6 +49,13 @@ for (const rootTheme of ["light", "dark"] as const) {
           .evaluate((element) => getComputedStyle(element).backgroundColor),
       )
       .toBe(DARK_TERTIARY);
+    await expect
+      .poll(() =>
+        header
+          .locator(".app-language-selector")
+          .evaluate((element) => getComputedStyle(element).borderColor),
+      )
+      .toBe(DARK_BORDER);
     await expect
       .poll(() =>
         header
@@ -54,6 +73,9 @@ for (const rootTheme of ["light", "dark"] as const) {
     const inactiveNavButton = sidebar
       .locator('nav button:not([aria-current="page"]):not([role="combobox"])')
       .first();
+    await expect
+      .poll(() => inactiveNavButton.evaluate((element) => getComputedStyle(element).color))
+      .toBe(DARK_MUTED_TEXT);
     await inactiveNavButton.hover();
     await expect
       .poll(() =>

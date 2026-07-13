@@ -77,20 +77,20 @@
 :root,
 [data-theme-scope="light"] {
   /* Surfaces */
-  --bg-primary: #eeeef3;
-  --bg-secondary: #ffffff;
-  --bg-secondary-rgb: 255, 255, 255;
-  --bg-tertiary: #e4e3ea;
-  --bg-elevated: #f8f8fb;
+  --bg-primary: #faf9fb;
+  --bg-secondary: #fdfcfd;
+  --bg-secondary-rgb: 253, 252, 253;
+  --bg-tertiary: #f2eff3;
+  --bg-elevated: #eae7ec;
 
   /* Borders */
-  --border-subtle: #d7d5de;
-  --border-default: #c5c2ce;
+  --border-subtle: #dbd8e0;
+  --border-default: #d0cdd7;
 
   /* Text */
-  --text-primary: #24212b;
-  --text-secondary: #625e6b;
-  --text-tertiary: #76717f;
+  --text-primary: #211f26;
+  --text-secondary: #65636d;
+  --text-tertiary: #84828e;
 
   /* Accents */
   --accent-green: #287a3b;
@@ -155,47 +155,47 @@
 /* Shadcn theme variables for the audio editor */
 :root,
 [data-theme-scope="light"] {
-  --background: 240 18% 97%;
-  --foreground: 258 13% 15%;
-  --card: 0 0% 100%;
-  --card-foreground: 258 13% 15%;
-  --popover: 0 0% 100%;
-  --popover-foreground: 258 13% 15%;
+  --background: 285 14% 98%;
+  --foreground: 257 10% 14%;
+  --card: 300 20% 99%;
+  --card-foreground: 257 10% 14%;
+  --popover: 300 20% 99%;
+  --popover-foreground: 257 10% 14%;
   --primary: 263 51% 50%;
   --primary-foreground: 0 0% 100%;
-  --secondary: 250 25% 95%;
-  --secondary-foreground: 258 13% 15%;
-  --muted: 250 25% 95%;
-  --muted-foreground: 260 8% 43%;
-  --accent: 260 40% 94%;
-  --accent-foreground: 258 13% 15%;
+  --secondary: 285 14% 95%;
+  --secondary-foreground: 257 10% 14%;
+  --muted: 285 14% 95%;
+  --muted-foreground: 255 5% 47%;
+  --accent: 276 11% 92%;
+  --accent-foreground: 257 10% 14%;
   --destructive: 0 60% 49%;
   --destructive-foreground: 0 0% 100%;
-  --border: 257 13% 86%;
-  --input: 257 13% 86%;
+  --border: 263 11% 86%;
+  --input: 258 11% 82%;
   --ring: 263 51% 50%;
   --radius: 0.375rem;
 }
 
 :root[data-theme="dark"],
 [data-theme-scope="dark"] {
-  --bg-primary: #16161a;
-  --bg-secondary: #1e1e24;
-  --bg-secondary-rgb: 30, 30, 36;
-  --bg-tertiary: #282830;
-  --bg-elevated: #2e2e36;
-  --border-subtle: #2a2a32;
-  --border-default: #3a3a44;
-  --text-primary: rgba(255, 255, 255, 0.92);
-  --text-secondary: rgba(255, 255, 255, 0.62);
-  --text-tertiary: rgba(255, 255, 255, 0.46);
+  --bg-primary: #121113;
+  --bg-secondary: #1a191b;
+  --bg-secondary-rgb: 26, 25, 27;
+  --bg-tertiary: #2b292d;
+  --bg-elevated: #323035;
+  --border-subtle: #49474e;
+  --border-default: #625f69;
+  --text-primary: #eeeef0;
+  --text-secondary: #d0cdd7;
+  --text-tertiary: #b5b2bc;
   --accent-green: #66bb6a;
   --accent-red: #ef5350;
   --accent-purple: #8b5cf6;
   --accent-purple-hover: #a78bfa;
   --accent-purple-subtle: rgba(139, 92, 246, 0.15);
-  --accent-silver: #9ca3c2;
-  --accent-gray: #8b8b92;
+  --accent-silver: #d0cdd7;
+  --accent-gray: #b5b2bc;
   --overlay: rgba(0, 0, 0, 0.55);
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.24);
   --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.3);
@@ -214,22 +214,22 @@
   --status-info-border: rgba(139, 92, 246, 0.22);
   color-scheme: dark;
 
-  --background: 240 13% 9%;
-  --foreground: 0 0% 88%;
-  --card: 240 13% 11%;
-  --card-foreground: 0 0% 88%;
-  --popover: 240 13% 11%;
-  --popover-foreground: 0 0% 88%;
+  --background: 270 6% 7%;
+  --foreground: 240 6% 94%;
+  --card: 270 4% 10%;
+  --card-foreground: 240 6% 94%;
+  --popover: 270 4% 10%;
+  --popover-foreground: 240 6% 94%;
   --primary: 263 84% 66%;
-  --secondary: 240 13% 15%;
-  --secondary-foreground: 0 0% 88%;
-  --muted: 240 13% 15%;
-  --muted-foreground: 0 0% 55%;
-  --accent: 240 13% 18%;
-  --accent-foreground: 0 0% 88%;
+  --secondary: 270 5% 17%;
+  --secondary-foreground: 240 6% 94%;
+  --muted: 270 5% 17%;
+  --muted-foreground: 258 7% 72%;
+  --accent: 264 5% 20%;
+  --accent-foreground: 240 6% 94%;
   --destructive: 0 70% 50%;
-  --border: 240 13% 20%;
-  --input: 240 13% 20%;
+  --border: 257 5% 29%;
+  --input: 258 5% 39%;
   --ring: 263 84% 66%;
 }
 

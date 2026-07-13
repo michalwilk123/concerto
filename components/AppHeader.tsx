@@ -18,6 +18,8 @@ import { logElementVisuals } from "@/lib/visual-debug";
 import type { Role } from "@/types/room";
 import ConcertoLogo from "./ConcertoLogo";
 
+const APP_HEADER_HEIGHT = 64;
+
 function LanguageSelector() {
   const { t, currentLanguage, setLanguage, availableLanguages } = useTranslation();
   const options =
@@ -204,7 +206,7 @@ function AppModeHeader({ showGuestAuth = true }: { showGuestAuth?: boolean }) {
 
     const logLayout = () => {
       logElementVisuals("AppHeader", "header", header, {
-        height: { min: 54, max: 58 },
+        height: { min: APP_HEADER_HEIGHT - 2, max: APP_HEADER_HEIGHT + 2 },
         childCount: { min: 2, max: 2 },
         shouldOverflowX: false,
         shouldOverflowY: false,
@@ -245,7 +247,8 @@ function AppModeHeader({ showGuestAuth = true }: { showGuestAuth?: boolean }) {
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          height: 56,
+          height: APP_HEADER_HEIGHT,
+          flexShrink: 0,
           background: "rgba(var(--bg-secondary-rgb), 0.92)",
           backdropFilter: "blur(12px)",
           WebkitBackdropFilter: "blur(12px)",
