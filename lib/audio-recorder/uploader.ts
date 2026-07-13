@@ -46,7 +46,8 @@
  * reported back through the same callback as a gap, never silent.
  */
 
-import { Upload } from "tus-js-client";
+import { type HttpRequest, type HttpResponse, Upload } from "tus-js-client";
+import { recordingDiagnostic, recordingErrorDetails } from "@/lib/audio-recorder/diagnostics";
 
 /** One chunk read from the queue: `{ value: null, done: true }` signals end-of-stream. */
 export interface TusReadResult {
@@ -65,13 +66,16 @@ export interface TusCreateOptions {
   chunkSize: number;
   retryDelays: number[];
   metadata: Record<string, string>;
+  addRequestId: true;
   onError: (error: Error) => void;
-  onProgress: (bytesSent: number) => void;
+  onProgress: (bytesSent: number, bytesTotal: number) => void;
   /** Fires only once the server has accepted (204'd) a PATCH — see the
    * module doc comment on finding 4. `bytesAccepted` is the cumulative total
    * confirmed so far, matching tus-js-client's real callback signature. */
   onChunkComplete: (chunkSize: number, bytesAccepted: number, bytesTotal: number) => void;
   onSuccess: () => void;
+  onBeforeRequest: (request: HttpRequest) => void;
+  onAfterResponse: (request: HttpRequest, response: HttpResponse) => void;
 }
 
 /** Handle returned by a tus upload factory; only `start()` is needed here. */
@@ -103,6 +107,8 @@ export interface UploaderOptions {
   endpoint: string;
   audioId: string;
   recorderSessionId: string;
+  meetingId: string;
+  traceId: string;
   retryDelays?: number[];
   chunkSize?: number;
   createUpload?: TusUploadFactory;
@@ -203,6 +209,7 @@ export class AudioUploader {
   private hasEnqueuedAny = false;
   private backpressureActive = false;
   private droppedChunkCount = 0;
+  private chunkIndex = 0;
   private finished = false;
   private settleFinish: (() => void) | null = null;
 
@@ -211,6 +218,23 @@ export class AudioUploader {
     this.callbacks = callbacks;
     this.softCapBytes = options.softCapBytes ?? DEFAULT_SOFT_CAP_BYTES;
     this.hardCapBytes = options.hardCapBytes ?? DEFAULT_HARD_CAP_BYTES;
+    this.diag("uploader.constructed", {
+      endpoint: options.endpoint,
+      chunkSize: options.chunkSize ?? DEFAULT_CHUNK_SIZE,
+      retryDelays: options.retryDelays ?? DEFAULT_RETRY_DELAYS,
+      softCapBytes: this.softCapBytes,
+      hardCapBytes: this.hardCapBytes,
+    });
+  }
+
+  private diag(event: string, context: Record<string, unknown> = {}): void {
+    recordingDiagnostic(event, {
+      traceId: this.options.traceId,
+      meetingId: this.options.meetingId,
+      audioId: this.options.audioId,
+      recorderSessionId: this.options.recorderSessionId,
+      ...context,
+    });
   }
 
   /** Total bytes the server has durably accepted so far (via `onChunkComplete`). */
@@ -238,29 +262,71 @@ export class AudioUploader {
       uploadLengthDeferred: true,
       chunkSize: this.options.chunkSize ?? DEFAULT_CHUNK_SIZE,
       retryDelays: this.options.retryDelays ?? DEFAULT_RETRY_DELAYS,
+      addRequestId: true,
       metadata: {
         audioId: this.options.audioId,
         recorderSessionId: this.options.recorderSessionId,
       },
       onError: (error) => this.handleError(error),
-      onProgress: () => {
-        // Bytes sent, not yet necessarily accepted — intentionally not used
-        // for the first-chunk-safe decision (finding 4); kept as a no-op
-        // hook point rather than removed, since a future progress UI may
-        // want "in flight" vs "accepted" bytes separately.
+      onBeforeRequest: (request) => {
+        this.diag("tus.request.before", {
+          method: request.getMethod(),
+          url: request.getURL(),
+          urlProtocol: globalThis.location
+            ? new URL(request.getURL(), globalThis.location.href).protocol
+            : null,
+          requestId: request.getHeader("X-Request-ID") ?? null,
+          uploadOffset: request.getHeader("Upload-Offset") ?? null,
+          uploadLength: request.getHeader("Upload-Length") ?? null,
+          uploadDeferLength: request.getHeader("Upload-Defer-Length") ?? null,
+        });
       },
-      onChunkComplete: (_chunkSize, bytesAccepted) => {
+      onAfterResponse: (request, response) => {
+        this.diag("tus.response.after", {
+          method: request.getMethod(),
+          url: request.getURL(),
+          requestId: request.getHeader("X-Request-ID") ?? null,
+          status: response.getStatus(),
+          location: response.getHeader("Location") ?? null,
+          uploadOffset: response.getHeader("Upload-Offset") ?? null,
+          tusResumable: response.getHeader("Tus-Resumable") ?? null,
+          responseBody: response.getBody(),
+        });
+      },
+      onProgress: (bytesSent, bytesTotal) => {
+        this.diag("tus.progress", {
+          bytesSent,
+          bytesTotal,
+          bytesAccepted: this.bytesAcceptedValue,
+          pendingBytes: this.pendingBytes,
+        });
+      },
+      onChunkComplete: (chunkSize, bytesAccepted, bytesTotal) => {
         this.bytesAcceptedValue = bytesAccepted;
+        this.diag("tus.chunk.accepted", {
+          chunkSize,
+          bytesAccepted,
+          bytesTotal,
+          pendingBytes: this.pendingBytes,
+        });
       },
       onSuccess: () => {
         this.finished = true;
+        this.diag("tus.success", {
+          bytesPushed: this.bytesPushedValue,
+          bytesAccepted: this.bytesAcceptedValue,
+          pendingBytes: this.pendingBytes,
+          droppedChunks: this.droppedChunkCount,
+        });
         this.settleFinish?.();
       },
     };
     try {
+      this.diag("uploader.started", { endpoint: this.options.endpoint });
       const upload = createUpload(this.reader, tusOptions);
       upload.start();
     } catch (error) {
+      this.diag("uploader.start.threw", recordingErrorDetails(error));
       this.callbacks.onFirstChunkFailed(error instanceof Error ? error.message : String(error));
     }
   }
@@ -275,6 +341,7 @@ export class AudioUploader {
    */
   enqueue(blob: Blob): void {
     const size = byteSize(blob);
+    const chunkIndex = ++this.chunkIndex;
     const isFirstChunkEver = !this.hasEnqueuedAny;
     this.hasEnqueuedAny = true;
 
@@ -287,11 +354,25 @@ export class AudioUploader {
         pendingBytes: this.pendingBytes,
         droppedChunks: this.droppedChunkCount,
       });
+      this.diag("chunk.dropped", {
+        chunkIndex,
+        chunkSize: size,
+        pendingBytes: this.pendingBytes,
+        droppedChunks: this.droppedChunkCount,
+      });
       return;
     }
 
     this.reader.push(blob);
     this.bytesPushedValue += size;
+    this.diag("chunk.enqueued", {
+      chunkIndex,
+      chunkSize: size,
+      blobType: blob.type,
+      bytesPushed: this.bytesPushedValue,
+      bytesAccepted: this.bytesAcceptedValue,
+      pendingBytes: this.pendingBytes,
+    });
     const active = this.pendingBytes > this.softCapBytes;
     if (active !== this.backpressureActive) {
       this.backpressureActive = active;
@@ -303,6 +384,13 @@ export class AudioUploader {
   }
 
   private handleError(error: Error): void {
+    this.diag("tus.error", {
+      ...recordingErrorDetails(error),
+      bytesPushed: this.bytesPushedValue,
+      bytesAccepted: this.bytesAcceptedValue,
+      pendingBytes: this.pendingBytes,
+      droppedChunks: this.droppedChunkCount,
+    });
     if (this.bytesAcceptedValue === 0) {
       this.callbacks.onFirstChunkFailed(error.message);
     } else {
@@ -312,6 +400,12 @@ export class AudioUploader {
 
   /** Closes the queue (final length) and waits, bounded by `timeoutMs`, for the upload to finish. */
   async finish(timeoutMs = 15000): Promise<{ bytesUploaded: number }> {
+    this.diag("uploader.finish.started", {
+      timeoutMs,
+      bytesPushed: this.bytesPushedValue,
+      bytesAccepted: this.bytesAcceptedValue,
+      pendingBytes: this.pendingBytes,
+    });
     this.reader.close();
     if (!this.finished) {
       await new Promise<void>((resolve) => {
@@ -322,11 +416,23 @@ export class AudioUploader {
         };
       });
     }
-    return { bytesUploaded: this.bytesAcceptedValue };
+    const result = { bytesUploaded: this.bytesAcceptedValue };
+    this.diag("uploader.finish.finished", {
+      timeoutMs,
+      finished: this.finished,
+      bytesUploaded: result.bytesUploaded,
+      pendingBytes: this.pendingBytes,
+    });
+    return result;
   }
 
   /** Hard-stops the queue without waiting for completion (used before a first-chunk-failure restart). */
   abort(): void {
+    this.diag("uploader.aborted", {
+      bytesPushed: this.bytesPushedValue,
+      bytesAccepted: this.bytesAcceptedValue,
+      pendingBytes: this.pendingBytes,
+    });
     this.reader.close();
   }
 }

@@ -106,20 +106,18 @@ function makeFetch(script: {
       const idx = Math.min(startCalls, script.start.length - 1);
       startCalls++;
       const entry = script.start[idx];
-      return {
-        ok: entry.status >= 200 && entry.status < 300,
+      return new Response(JSON.stringify(entry.body ?? {}), {
         status: entry.status,
-        json: async () => entry.body ?? {},
-      } as Response;
+        headers: { "Content-Type": "application/json" },
+      });
     }
     stopCalls++;
     stopBodies.push(init?.body ? JSON.parse(String(init.body)) : null);
     const entry = script.stop ?? { status: 200, body: {} };
-    return {
-      ok: entry.status >= 200 && entry.status < 300,
+    return new Response(JSON.stringify(entry.body ?? {}), {
       status: entry.status,
-      json: async () => entry.body ?? {},
-    } as Response;
+      headers: { "Content-Type": "application/json" },
+    });
   }) as unknown as typeof fetch;
   return {
     fetchImpl,
@@ -140,17 +138,13 @@ const noopCreateUpload = () => ({ start: () => {} });
 
 test("RecordingEngine invokes fetch without binding the engine as its receiver", async () => {
   let observedReceiver: unknown = "not-called";
-  const fetchImpl = async function (
-    this: unknown,
-    url: string | URL | Request,
-  ): Promise<Response> {
+  const fetchImpl = async function (this: unknown, url: string | URL | Request): Promise<Response> {
     observedReceiver = this;
     assert.equal(String(url), "/api/room/recording/start");
-    return {
-      ok: true,
-      status: 200,
-      json: async () => ({ audioId: "a1", recorderSessionId: "s1", uploadEndpoint: "/up" }),
-    } as Response;
+    return new Response(
+      JSON.stringify({ audioId: "a1", recorderSessionId: "s1", uploadEndpoint: "/up" }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
   } as typeof fetch;
 
   const engine = new RecordingEngine({
@@ -274,7 +268,10 @@ test("second-teacher-stops-via-server-audioId: stopActiveRecording posts { meeti
   const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
     capturedUrl = String(url);
     capturedBody = init?.body ? JSON.parse(String(init.body)) : null;
-    return { ok: true, status: 200, json: async () => ({}) } as Response;
+    return new Response(JSON.stringify({}), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
   }) as unknown as typeof fetch;
 
   await stopActiveRecording("m1", "some-other-teachers-audio-id", fetchImpl);
@@ -285,7 +282,10 @@ test("second-teacher-stops-via-server-audioId: stopActiveRecording posts { meeti
 
 test("second-teacher-stops-via-server-audioId: a non-2xx response throws (so the caller can toast an error)", async () => {
   const fetchImpl = (async () =>
-    ({ ok: false, status: 500, json: async () => ({}) }) as Response) as unknown as typeof fetch;
+    new Response(JSON.stringify({}), {
+      status: 500,
+      headers: { "Content-Type": "application/json" },
+    })) as unknown as typeof fetch;
 
   await assert.rejects(() => stopActiveRecording("m1", "a1", fetchImpl));
 });

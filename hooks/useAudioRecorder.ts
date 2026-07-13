@@ -10,6 +10,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIsMobile } from "@/hooks/useIsMobile";
+import { recordingDiagnostic, recordingErrorDetails } from "@/lib/audio-recorder/diagnostics";
 import {
   type AudioRecorderWarning,
   isRecorderEnvironmentSupported,
@@ -73,15 +74,31 @@ export function useAudioRecorder(opts: {
   const engineRef = useRef<RecordingEngine | null>(null);
 
   const isSupported = !isMobile && isRecorderEnvironmentSupported();
+  const mountDiagnostic = useRef({
+    meetingId: opts.meetingId,
+    meeting: opts.meeting,
+    isMobile,
+    isSupported,
+  });
 
   useEffect(() => {
+    const diagnostic = mountDiagnostic.current;
+    recordingDiagnostic("hook.mounted", diagnostic);
     return () => {
+      recordingDiagnostic("hook.unmounted", { meetingId: diagnostic.meetingId });
       engineRef.current?.dispose();
     };
   }, []);
 
   const start = useCallback(async () => {
+    recordingDiagnostic("hook.start.invoked", {
+      meetingId: opts.meetingId,
+      meeting: opts.meeting,
+      isMobile,
+      isSupported,
+    });
     if (!isSupported) {
+      recordingDiagnostic("hook.start.unsupported", { meetingId: opts.meetingId, isMobile });
       setError("Recording is not supported in this browser.");
       return;
     }
@@ -92,6 +109,7 @@ export function useAudioRecorder(opts: {
       meeting: opts.meeting as RtkMeetingLike,
       meetingId: opts.meetingId,
       onEvent: (event) => {
+        recordingDiagnostic("hook.engine.event", { meetingId: opts.meetingId, engineEvent: event });
         switch (event.kind) {
           case "state":
             setState(event.state === "stopped" ? "idle" : event.state);
@@ -111,20 +129,40 @@ export function useAudioRecorder(opts: {
       },
     });
     engineRef.current = engine;
-    await engine.start();
-  }, [isSupported, opts.meeting, opts.meetingId]);
+    try {
+      await engine.start();
+      recordingDiagnostic("hook.start.finished", { meetingId: opts.meetingId });
+    } catch (error) {
+      recordingDiagnostic("hook.start.threw", {
+        meetingId: opts.meetingId,
+        ...recordingErrorDetails(error),
+      });
+      throw error;
+    }
+  }, [isMobile, isSupported, opts.meeting, opts.meetingId]);
 
   const stop = useCallback(async () => {
+    recordingDiagnostic("hook.stop.invoked", {
+      meetingId: opts.meetingId,
+      hasEngine: engineRef.current !== null,
+    });
     await engineRef.current?.stop();
-  }, []);
+    recordingDiagnostic("hook.stop.finished", { meetingId: opts.meetingId });
+  }, [opts.meetingId]);
 
   const stopLocalOnly = useCallback(() => {
+    recordingDiagnostic("hook.stop_local_only.invoked", {
+      meetingId: opts.meetingId,
+      hasEngine: engineRef.current !== null,
+    });
     engineRef.current?.stopRemotely();
-  }, []);
+  }, [opts.meetingId]);
 
   const stopOther = useCallback(
     async (audioId: string) => {
+      recordingDiagnostic("hook.stop_other.invoked", { meetingId: opts.meetingId, audioId });
       await stopActiveRecording(opts.meetingId, audioId);
+      recordingDiagnostic("hook.stop_other.finished", { meetingId: opts.meetingId, audioId });
     },
     [opts.meetingId],
   );

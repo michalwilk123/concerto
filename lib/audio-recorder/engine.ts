@@ -11,6 +11,7 @@
  * never-started one look the same to the UI — see hooks/useAudioRecorder.ts).
  */
 
+import { recordingDiagnostic, recordingErrorDetails } from "@/lib/audio-recorder/diagnostics";
 import {
   AudioMixer,
   type MixerParticipantLevel,
@@ -250,6 +251,7 @@ export function tickSilenceTracker(
 
 /** Orchestrates one recording session: mixer + MediaRecorder + uploader + server calls. */
 export class RecordingEngine {
+  private readonly traceId = globalThis.crypto.randomUUID();
   private state: RecorderState = "idle";
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => number;
@@ -314,12 +316,33 @@ export class RecordingEngine {
     this.stopDrainMaxMs = options.stopDrainMaxMs ?? STOP_DRAIN_MAX_MS;
     this.stopDrainBytesPerSec = options.stopDrainBytesPerSec ?? STOP_DRAIN_BYTES_PER_SEC;
     this.maxRecordingDurationMs = options.maxRecordingDurationMs ?? MAX_RECORDING_DURATION_MS;
+    this.diag("engine.constructed", {
+      maxRecordingDurationMs: this.maxRecordingDurationMs,
+      stopDrainMinMs: this.stopDrainMinMs,
+      stopDrainMaxMs: this.stopDrainMaxMs,
+      stopDrainBytesPerSec: this.stopDrainBytesPerSec,
+    });
+  }
+
+  private diag(event: string, context: Record<string, unknown> = {}): void {
+    recordingDiagnostic(event, {
+      traceId: this.traceId,
+      meetingId: this.options.meetingId,
+      audioId: this.currentAudioId,
+      recorderState: this.state,
+      ...context,
+    });
   }
 
   private transition(event: RecorderStateEvent): void {
+    const previous = this.state;
     const next = nextRecorderState(this.state, event);
-    if (next === this.state) return;
+    if (next === this.state) {
+      this.diag("state.unchanged", { stateEvent: event.type, previous, next });
+      return;
+    }
     this.state = next;
+    this.diag("state.changed", { stateEvent: event.type, previous, next });
     this.options.onEvent({ kind: "state", state: next });
   }
 
@@ -330,6 +353,7 @@ export class RecordingEngine {
    * retry on a transient 409 (see `callStartRoute`).
    */
   async start(opts: { isRestartAttempt?: boolean } = {}): Promise<void> {
+    this.diag("start.requested", { isRestartAttempt: opts.isRestartAttempt ?? false });
     const before = this.state;
     this.transition({ type: "start-requested" });
     if (this.state === before) return;
@@ -340,6 +364,7 @@ export class RecordingEngine {
     let rowCreated = false;
     try {
       const mimeType = pickRecorderMimeType();
+      this.diag("recorder.mime.selected", { mimeType });
       if (!mimeType) {
         throw new Error("No supported audio recording format (opus/webm) in this browser.");
       }
@@ -347,15 +372,27 @@ export class RecordingEngine {
       const startRes = await this.callStartRoute(opts.isRestartAttempt ?? false);
       rowCreated = true;
       this.currentAudioId = startRes.audioId;
+      this.diag("start.row.created", {
+        recorderSessionId: startRes.recorderSessionId,
+        uploadEndpoint: startRes.uploadEndpoint,
+        resolvedUploadEndpoint: globalThis.location
+          ? new URL(startRes.uploadEndpoint, globalThis.location.href).href
+          : null,
+      });
 
       const mixer = this.createMixerImpl(this.options.meeting);
       const stream = mixer.start();
       this.mixer = mixer;
+      this.diag("mixer.started", {
+        audioTrackCount: stream.getAudioTracks?.().length ?? null,
+        contextState: mixer.contextState,
+      });
 
       // Finding 8: attempt resume immediately and require the context to
       // actually be running before we let MediaRecorder start — proceeding
       // while `suspended` would silently record silence.
       const contextState = await mixer.ensureResumed();
+      this.diag("audio_context.checked", { contextState });
       if (contextState === "suspended") {
         throw new Error(
           "Audio is suspended in this browser tab (no user interaction yet) — cannot start recording.",
@@ -367,6 +404,8 @@ export class RecordingEngine {
           endpoint: startRes.uploadEndpoint,
           audioId: startRes.audioId,
           recorderSessionId: startRes.recorderSessionId,
+          meetingId: this.options.meetingId,
+          traceId: this.traceId,
           createUpload: this.options.createTusUpload,
         },
         {
@@ -380,9 +419,22 @@ export class RecordingEngine {
 
       const recorder = this.createRecorderImpl(stream, mimeType);
       recorder.ondataavailable = (event) => {
+        this.diag("media_recorder.chunk.available", {
+          size: event.data?.size ?? 0,
+          type: event.data?.type ?? null,
+          timecode: event.timecode ?? null,
+        });
         if (event.data && event.data.size > 0) uploader.enqueue(event.data);
       };
-      recorder.onerror = () => this.handleIrrecoverableError("MediaRecorder error");
+      recorder.onerror = (event) => {
+        this.diag("media_recorder.error", {
+          message: event.message,
+          filename: event.filename,
+          lineno: event.lineno,
+          colno: event.colno,
+        });
+        this.handleIrrecoverableError("MediaRecorder error");
+      };
       this.recorder = recorder;
 
       await new Promise<void>((resolve) => {
@@ -394,18 +446,25 @@ export class RecordingEngine {
         };
         recorder.onstart = () => {
           this.startedAtMs = this.now();
+          this.diag("media_recorder.started", {
+            startedAtMs: this.startedAtMs,
+            timesliceMs: 5000,
+          });
           this.beginElapsedTicker();
           settle();
         };
         recorder.start(5000);
+        this.diag("media_recorder.start.called", { timesliceMs: 5000 });
         setTimeout(settle, 3000);
       });
 
       this.flushTimer = setInterval(() => {
         if (this.state === "recording") {
           try {
+            this.diag("media_recorder.flush.requested");
             recorder.requestData();
-          } catch {
+          } catch (error) {
+            this.diag("media_recorder.flush.failed", recordingErrorDetails(error));
             // best-effort flush; MediaRecorder may already be stopping
           }
         }
@@ -418,6 +477,7 @@ export class RecordingEngine {
       this.transition({ type: "start-succeeded" });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      this.diag("start.failed", { rowCreated, ...recordingErrorDetails(error) });
       persistentError("recorder.start_failed", message, { meetingId: this.options.meetingId });
       this.cleanupLocal();
       if (rowCreated) {
@@ -435,18 +495,27 @@ export class RecordingEngine {
   private beginElapsedTicker(): void {
     this.elapsedTimer = setInterval(() => {
       const startedAt = this.startedAtMs ?? this.now();
+      const elapsedSec = Math.floor((this.now() - startedAt) / 1000);
+      this.diag("recording.elapsed", { elapsedSec });
       this.options.onEvent({
         kind: "elapsed",
-        elapsedSec: Math.floor((this.now() - startedAt) / 1000),
+        elapsedSec,
       });
     }, 1000);
   }
 
   private checkSilence(): void {
     if (!this.mixer) return;
+    const levels = this.mixer.getLevels();
+    const mixLevel = this.mixer.getMixLevel();
+    this.diag("audio_levels.sampled", {
+      contextState: this.mixer.contextState,
+      mixLevel,
+      participants: levels,
+    });
     this.lastSilenceWarnings = tickSilenceTracker(this.silenceCounts, {
-      levels: this.mixer.getLevels(),
-      mixLevel: this.mixer.getMixLevel(),
+      levels,
+      mixLevel,
       contextState: this.mixer.contextState,
     });
     this.emitWarnings();
@@ -469,6 +538,7 @@ export class RecordingEngine {
     active: boolean,
     info: { pendingBytes: number; droppedChunks: number },
   ): void {
+    this.diag("upload.backpressure", { active, ...info });
     this.backpressureWarning = active ? { kind: "upload-backpressure" } : null;
     if (info.droppedChunks > this.lastDroppedChunks) {
       this.lastDroppedChunks = info.droppedChunks;
@@ -482,6 +552,11 @@ export class RecordingEngine {
 
   /** First-chunk (fatal) failure: abort this attempt and auto-restart the recording once. */
   private handleFirstChunkFailed(message: string): void {
+    this.diag("upload.first_chunk_failed", {
+      message,
+      suppressed: this.suppressUploadErrorEvents,
+      retryAttempted: this.restarted,
+    });
     if (this.suppressUploadErrorEvents) return;
     persistentError("recorder.first_chunk_failed", message, {
       meetingId: this.options.meetingId,
@@ -519,6 +594,10 @@ export class RecordingEngine {
 
   /** A later, unrecoverable upload failure: stop recording and let the server finalize a partial clip. */
   private handleIrrecoverableError(message: string): void {
+    this.diag("upload.irrecoverable_error", {
+      message,
+      suppressed: this.suppressUploadErrorEvents,
+    });
     if (this.suppressUploadErrorEvents) return;
     persistentError("recorder.upload_exhausted", message, { meetingId: this.options.meetingId });
     this.options.onEvent({
@@ -530,6 +609,7 @@ export class RecordingEngine {
 
   /** Stops the current recording session: flushes, finalizes the upload, and calls the stop route. */
   async stop(failureReason: "max-duration" | null = null): Promise<void> {
+    this.diag("stop.requested", { failureReason });
     const before = this.state;
     this.transition({ type: "stop-requested" });
     if (this.state === before) return;
@@ -538,6 +618,7 @@ export class RecordingEngine {
     try {
       const recorder = this.recorder;
       if (recorder && recorder.state !== "inactive") {
+        this.diag("media_recorder.stop.started", { mediaRecorderState: recorder.state });
         await new Promise<void>((resolve) => {
           let settled = false;
           const settle = () => {
@@ -548,10 +629,12 @@ export class RecordingEngine {
           recorder.onstop = settle;
           try {
             recorder.requestData();
-          } catch {
+          } catch (error) {
+            this.diag("media_recorder.final_flush.failed", recordingErrorDetails(error));
             // ignore — recorder may already be stopping
           }
           recorder.stop();
+          this.diag("media_recorder.stop.called");
           setTimeout(settle, 5000);
         });
       }
@@ -566,7 +649,19 @@ export class RecordingEngine {
           this.stopDrainMaxMs,
           this.stopDrainBytesPerSec,
         );
-        await uploader.finish(drainTimeoutMs);
+        this.diag("upload.drain.started", {
+          drainTimeoutMs,
+          pendingBytes: uploader.pendingBytes,
+          bytesUploaded: uploader.bytesUploaded,
+          droppedChunks: uploader.droppedChunks,
+        });
+        const finishResult = await uploader.finish(drainTimeoutMs);
+        this.diag("upload.drain.finished", {
+          drainTimeoutMs,
+          pendingBytes: uploader.pendingBytes,
+          bytesUploaded: finishResult.bytesUploaded,
+          droppedChunks: uploader.droppedChunks,
+        });
         // Finding 10: if a concurrent `stopRemotely()` fired during this
         // drain (another admin/teacher's stop reached the server first, the
         // 2h backstop, or meeting teardown), `suppressUploadErrorEvents` is
@@ -585,6 +680,7 @@ export class RecordingEngine {
       }
       await this.callStopRoute(failureReason);
     } finally {
+      this.diag("stop.local_cleanup");
       this.cleanupLocal();
       this.transition({ type: "stopped" });
     }
@@ -604,6 +700,7 @@ export class RecordingEngine {
    * failed" toast for a recording that in fact ended cleanly.
    */
   stopRemotely(): void {
+    this.diag("stop.remote_received");
     // Finding 10: latch this FIRST and unconditionally — before the
     // early-return below — so that even when this fires while our own
     // manual `stop()` is already mid-drain ("stopping"), any uploader
@@ -639,11 +736,18 @@ export class RecordingEngine {
 
   /** Best-effort local teardown (e.g. on component unmount) — does not call the server stop route. */
   dispose(): void {
+    this.diag("engine.disposed");
     this.clearTimers();
     this.cleanupLocal();
   }
 
   private clearTimers(): void {
+    this.diag("timers.cleared", {
+      hadFlushTimer: this.flushTimer !== null,
+      hadSilenceTimer: this.silenceTimer !== null,
+      hadElapsedTimer: this.elapsedTimer !== null,
+      hadMaxDurationTimer: this.maxDurationTimer !== null,
+    });
     if (this.flushTimer) clearInterval(this.flushTimer);
     if (this.silenceTimer) clearInterval(this.silenceTimer);
     if (this.elapsedTimer) clearInterval(this.elapsedTimer);
@@ -655,6 +759,12 @@ export class RecordingEngine {
   }
 
   private cleanupLocal(): void {
+    this.diag("local_cleanup.started", {
+      hadMixer: this.mixer !== null,
+      hadRecorder: this.recorder !== null,
+      hadUploader: this.uploader !== null,
+      mediaRecorderState: this.recorder?.state ?? null,
+    });
     this.mixer?.stop();
     this.mixer = null;
     const recorder = this.recorder;
@@ -682,6 +792,7 @@ export class RecordingEngine {
     this.lastSilenceWarnings = [];
     this.backpressureWarning = null;
     this.lastDroppedChunks = 0;
+    this.diag("local_cleanup.finished");
   }
 
   /**
@@ -692,15 +803,24 @@ export class RecordingEngine {
    * 409 is treated as a real conflict.
    */
   private async callStartRoute(allowRetryOn409 = false): Promise<StartRouteResponse> {
+    this.diag("start.route.request", { allowRetryOn409 });
     const res = await this.fetchImpl("/api/room/recording/start", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "same-origin",
       body: JSON.stringify({ meetingId: this.options.meetingId }),
     });
+    this.diag("start.route.response", {
+      status: res.status,
+      statusText: res.statusText,
+      ok: res.ok,
+      responseUrl: res.url,
+      responseHeaders: Object.fromEntries(res.headers.entries()),
+    });
     if (res.status === 409) {
       if (allowRetryOn409 && !this.restartRetried) {
         this.restartRetried = true;
+        this.diag("start.route.retry_scheduled", { delayMs: this.restartRetryDelayMs });
         await new Promise((resolve) => setTimeout(resolve, this.restartRetryDelayMs));
         return this.callStartRoute(false);
       }
@@ -708,7 +828,9 @@ export class RecordingEngine {
     }
     if (res.status === 403) throw new Error("You do not have permission to start a recording.");
     if (!res.ok) throw new Error(`Failed to start recording (status ${res.status}).`);
-    return res.json();
+    const body = (await res.json()) as StartRouteResponse;
+    this.diag("start.route.body", { ...body });
+    return body;
   }
 
   private async callStopRoute(failureReason: "max-duration" | null = null): Promise<void> {
@@ -722,11 +844,19 @@ export class RecordingEngine {
       // any stop call is reachable).
       const body: Record<string, unknown> = { meetingId: this.options.meetingId, failureReason };
       if (this.currentAudioId) body.audioId = this.currentAudioId;
+      this.diag("stop.route.request", { body });
       const response = await this.fetchImpl("/api/room/recording/stop", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
         body: JSON.stringify(body),
+      });
+      this.diag("stop.route.response", {
+        status: response.status,
+        statusText: response.statusText,
+        ok: response.ok,
+        responseUrl: response.url,
+        responseHeaders: Object.fromEntries(response.headers.entries()),
       });
       if (!response.ok) {
         persistentError(
@@ -739,6 +869,7 @@ export class RecordingEngine {
         );
       }
     } catch (error) {
+      this.diag("stop.route.failed", recordingErrorDetails(error));
       persistentError(
         "recorder.stop_failed",
         error instanceof Error ? error.message : String(error),

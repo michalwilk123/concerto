@@ -13,6 +13,8 @@ function baseOptions() {
     endpoint: "/api/audio-upload",
     audioId: "audio-1",
     recorderSessionId: "session-1",
+    meetingId: "meeting-1",
+    traceId: "trace-1",
   };
 }
 
@@ -71,6 +73,9 @@ test("uploader: chunks are delivered to the tus reader in enqueue order and rele
   assert.equal(options.metadata.audioId, "audio-1");
   assert.equal(options.metadata.recorderSessionId, "session-1");
   assert.equal(options.uploadLengthDeferred, true);
+  assert.equal(options.addRequestId, true);
+  assert.equal(typeof options.onBeforeRequest, "function");
+  assert.equal(typeof options.onAfterResponse, "function");
 });
 
 test("uploader: finish() waits for the queue to be flushed and onSuccess to fire", async () => {
@@ -150,7 +155,7 @@ test("uploader (finding 4): onProgress firing (bytes sent) before the server ACK
           // tus fires onProgress as bytes are handed to the HTTP layer —
           // before the server has accepted (204'd) anything. `onChunkComplete`
           // is never called here, simulating a lost first PATCH response.
-          options.onProgress(65536);
+          options.onProgress(65536, 65536);
           options.onError(new Error("connection dropped mid-PATCH"));
         },
       }),

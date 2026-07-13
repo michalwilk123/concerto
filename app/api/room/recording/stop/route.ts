@@ -3,6 +3,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { meeting } from "@/db/schema";
 import { determineRole } from "@/lib/api-helpers";
+import { recordingServerDiagnostic } from "@/lib/audio-recorder/diagnostics-server";
 import { getSessionOrNull } from "@/lib/auth-helpers";
 import { getAudioById } from "@/lib/services/audio-service";
 import { recordingService } from "@/lib/services/recording-service";
@@ -23,6 +24,8 @@ import { recordingService } from "@/lib/services/recording-service";
 // recording that started for the same meeting while the stop was in flight
 // (Ticket 13 decision 13: sequential recording starts immediately on stop).
 export async function POST(request: NextRequest) {
+  const requestId = request.headers.get("x-request-id") ?? crypto.randomUUID();
+  const startedAt = Date.now();
   recordingService.ensureBackgroundJobsStarted();
 
   const body = await request.json().catch(() => null);
@@ -30,11 +33,28 @@ export async function POST(request: NextRequest) {
   const requestedAudioId =
     typeof body?.audioId === "string" && body.audioId.length > 0 ? body.audioId : null;
   const failureReason = body?.failureReason === "max-duration" ? "max-duration" : null;
+  recordingServerDiagnostic("stop.route.received", {
+    requestId,
+    meetingId,
+    requestedAudioId,
+    failureReason,
+    body,
+    url: request.url,
+    method: request.method,
+    headers: Object.fromEntries(request.headers.entries()),
+  });
   if (!meetingId) {
     return NextResponse.json({ error: "meetingId is required" }, { status: 400 });
   }
 
   const session = await getSessionOrNull();
+  recordingServerDiagnostic("stop.route.session.checked", {
+    requestId,
+    meetingId,
+    requestedAudioId,
+    authenticated: Boolean(session),
+    user: session?.user ?? null,
+  });
   if (!session) {
     return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   }
@@ -49,6 +69,15 @@ export async function POST(request: NextRequest) {
   }
 
   const role = await determineRole(meetingRow.groupId, session.user.id, session.user.role);
+  recordingServerDiagnostic("stop.route.role.checked", {
+    requestId,
+    meetingId,
+    requestedAudioId,
+    groupId: meetingRow.groupId,
+    userId: session.user.id,
+    accountRole: session.user.role,
+    effectiveRole: role,
+  });
   if (role !== "teacher") {
     return NextResponse.json(
       { error: "Only teachers or admins may stop a recording" },
@@ -89,6 +118,16 @@ export async function POST(request: NextRequest) {
   // duplicate stop click, or a stop that targets an audioId that already
   // reached a terminal/non-recording state is a benign no-op success.
   const result = await recordingService.stopRecording({ audioId: targetAudioId, failureReason });
+
+  recordingServerDiagnostic("stop.route.succeeded", {
+    requestId,
+    meetingId,
+    requestedAudioId,
+    targetAudioId,
+    failureReason,
+    stopped: result.stopped,
+    durationMs: Date.now() - startedAt,
+  });
 
   return NextResponse.json({ success: true, audioId: targetAudioId, stopped: result.stopped });
 }

@@ -8,6 +8,8 @@ import { DateTime } from "luxon";
 import { nanoid } from "nanoid";
 import { db } from "@/db";
 import { audio as audioTable, meeting } from "@/db/schema";
+import { recordingErrorDetails } from "@/lib/audio-recorder/diagnostics";
+import { recordingServerDiagnostic } from "@/lib/audio-recorder/diagnostics-server";
 import * as observability from "@/lib/observability";
 import { headObject, uploadLargeObject } from "@/lib/s3-client";
 import type { AudioRow } from "./audio-service";
@@ -304,6 +306,11 @@ export class RecordingService {
     this.headObjectFn = options.headObjectFn ?? headObject;
     this.sleepFn = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.obs = options.observability ?? defaultObservability;
+    this.diag("service.constructed", { stagingBase: this.stagingBase });
+  }
+
+  private diag(event: string, context: Record<string, unknown> = {}): void {
+    recordingServerDiagnostic(event, { subsystem: "recording-service", ...context });
   }
 
   private stagingDir(audioId: string): string {
@@ -320,9 +327,12 @@ export class RecordingService {
 
   private async notify(meetingId: string, payload: Record<string, unknown>): Promise<void> {
     const json = JSON.stringify({ meetingId, ...payload });
+    this.diag("notify.started", { meetingId, payload, channel: RECORDING_NOTIFY_CHANNEL });
     try {
       await db.execute(sql`select pg_notify(${RECORDING_NOTIFY_CHANNEL}, ${json})`);
+      this.diag("notify.finished", { meetingId, payload });
     } catch (err) {
+      this.diag("notify.failed", { meetingId, payload, ...recordingErrorDetails(err) });
       this.logger.error("[recording-service] pg_notify failed:", err);
       // Recording succeeded but no client learns the state change — high
       // severity: without this, listeners can be stuck showing stale state.
@@ -392,6 +402,7 @@ export class RecordingService {
     startedByName: string;
   }): Promise<AudioRow> {
     const { meetingId, groupId, startedById, startedByName } = params;
+    this.diag("row.start.requested", params);
 
     const [meetingRow] = await db
       .select({ name: meeting.name, scheduleTimezone: meeting.scheduleTimezone })
@@ -406,6 +417,16 @@ export class RecordingService {
     const name = generateRecordingName(meetingRow.name, startedAt, meetingRow.scheduleTimezone);
     const id = nanoid();
     const recorderSessionId = randomUUID();
+    this.diag("row.start.identifiers_created", {
+      audioId: id,
+      recorderSessionId,
+      meetingId,
+      groupId,
+      startedById,
+      startedByName,
+      startedAt,
+      name,
+    });
 
     let row: AudioRow;
     try {
@@ -423,7 +444,15 @@ export class RecordingService {
         })
         .returning();
       row = inserted;
+      this.diag("row.created", { audioId: id, recorderSessionId, row });
     } catch (err) {
+      this.diag("row.create.failed", {
+        audioId: id,
+        recorderSessionId,
+        meetingId,
+        groupId,
+        ...recordingErrorDetails(err),
+      });
       if (isUniqueViolation(err, "audio_meeting_active_uq")) {
         throw new AlreadyRecordingError(meetingId);
       }
@@ -437,6 +466,8 @@ export class RecordingService {
       startedByName,
     });
 
+    this.diag("row.start.completed", { audioId: id, recorderSessionId, meetingId, row });
+
     return row;
   }
 
@@ -447,6 +478,7 @@ export class RecordingService {
   }): Promise<StopRecordingResult> {
     const { audioId, partial = false, failureReason = null } = params;
     const endedAt = this.now();
+    this.diag("row.stop.requested", { audioId, partial, failureReason, endedAt });
 
     const [row] = await db
       .update(audioTable)
@@ -457,8 +489,11 @@ export class RecordingService {
     if (!row) {
       // Already stopped by a concurrent caller (duplicate stop / race with the
       // sweep) — benign, idempotent no-op.
+      this.diag("row.stop.noop", { audioId, partial, failureReason });
       return { audioId, stopped: false, meetingId: null, finalizePromise: null };
     }
+
+    this.diag("row.stop.cas_succeeded", { audioId, partial, failureReason, row });
 
     await this.notify(row.meetingId, {
       type: "recording_status",
@@ -469,6 +504,7 @@ export class RecordingService {
     });
 
     const finalizePromise = this.finalize(audioId).catch((err) => {
+      this.diag("finalize.failed", { audioId, trigger: "stop", ...recordingErrorDetails(err) });
       this.logger.error(`[recording-service] finalize failed for ${audioId}:`, err);
       // Critical: the row can be left stuck in "processing" and the caller
       // (e.g. the stop route, or endMeeting's teardown) has already moved on.
@@ -485,16 +521,23 @@ export class RecordingService {
         .catch(() => {});
     });
 
+    this.diag("finalize.scheduled", { audioId, meetingId: row.meetingId, trigger: "stop" });
+
     return { audioId, stopped: true, meetingId: row.meetingId, finalizePromise };
   }
 
   /** Idempotent, per-audioId locked. Safe to call repeatedly / concurrently for the same id. */
   async finalize(audioId: string): Promise<void> {
     const existing = finalizeLocks.get(audioId);
-    if (existing) return existing;
+    if (existing) {
+      this.diag("finalize.joined_existing", { audioId });
+      return existing;
+    }
 
+    this.diag("finalize.lock_acquired", { audioId });
     const promise = this.runFinalize(audioId).finally(() => {
       finalizeLocks.delete(audioId);
+      this.diag("finalize.lock_released", { audioId });
     });
     finalizeLocks.set(audioId, promise);
     return promise;
@@ -511,6 +554,7 @@ export class RecordingService {
       failureReason?: string | null;
     },
   ): Promise<void> {
+    this.diag("row.mark_ready.started", { audioId, fields });
     const finalizedAt = this.now();
     await db
       .update(audioTable)
@@ -526,6 +570,7 @@ export class RecordingService {
         updatedAt: finalizedAt,
       })
       .where(and(eq(audioTable.id, audioId), eq(audioTable.status, "processing")));
+    this.diag("row.mark_ready.finished", { audioId, fields, finalizedAt });
   }
 
   private async markFailed(
@@ -535,6 +580,12 @@ export class RecordingService {
   ): Promise<void> {
     const fromStatus = options?.fromStatus ?? "processing";
     const now = this.now();
+    this.diag("row.mark_failed.started", {
+      audioId,
+      failureReason,
+      fromStatus,
+      partial: options?.partial,
+    });
     await db
       .update(audioTable)
       .set({
@@ -548,10 +599,19 @@ export class RecordingService {
         ...(options?.partial !== undefined ? { partial: options.partial } : {}),
       })
       .where(and(eq(audioTable.id, audioId), eq(audioTable.status, fromStatus)));
+    this.diag("row.mark_failed.finished", {
+      audioId,
+      failureReason,
+      fromStatus,
+      partial: options?.partial,
+      now,
+    });
   }
 
   private async cleanupStaging(dir: string): Promise<void> {
+    this.diag("staging.cleanup.started", { dir });
     await fs.rm(dir, { recursive: true, force: true }).catch((err) => {
+      this.diag("staging.cleanup.failed", { dir, ...recordingErrorDetails(err) });
       this.logger.error(`[recording-service] failed to remove staging dir ${dir}:`, err);
       // Medium severity — disk growth, not user-visible.
       this.obs
@@ -563,6 +623,7 @@ export class RecordingService {
         })
         .catch(() => {});
     });
+    this.diag("staging.cleanup.finished", { dir });
   }
 
   /**
@@ -575,6 +636,7 @@ export class RecordingService {
    * anyway rather than block finalize forever on a wedged writer).
    */
   private async waitForStagingQuiescence(uploadPath: string): Promise<void> {
+    this.diag("staging.quiescence.started", { uploadPath });
     const deadline = this.now().getTime() + QUIESCENCE_MAX_WAIT_MS;
     let lastSignature: string | null = null;
     let stableSince: number | null = null;
@@ -591,7 +653,10 @@ export class RecordingService {
       const nowMs = this.now().getTime();
       if (signature === lastSignature) {
         if (stableSince === null) stableSince = nowMs;
-        if (nowMs - stableSince >= QUIESCENCE_STABLE_MS) return;
+        if (nowMs - stableSince >= QUIESCENCE_STABLE_MS) {
+          this.diag("staging.quiescence.reached", { uploadPath, signature, stableSince, nowMs });
+          return;
+        }
       } else {
         lastSignature = signature;
         stableSince = nowMs;
@@ -601,6 +666,7 @@ export class RecordingService {
         this.logger.log(
           `[recording-service] quiescence wait timed out for ${uploadPath}, proceeding anyway`,
         );
+        this.diag("staging.quiescence.timed_out", { uploadPath, signature, deadline, nowMs });
         return;
       }
       await this.sleepFn(QUIESCENCE_POLL_MS);
@@ -608,17 +674,22 @@ export class RecordingService {
   }
 
   private async runFinalize(audioId: string): Promise<void> {
+    const finalizeStartedAt = this.now();
+    this.diag("finalize.started", { audioId, finalizeStartedAt });
     const [row] = await db.select().from(audioTable).where(eq(audioTable.id, audioId)).limit(1);
     if (!row) {
+      this.diag("finalize.row_missing", { audioId });
       this.logger.error(`[recording-service] finalize: audio row ${audioId} not found`);
       return;
     }
     if (row.status === "ready" || row.status === "failed") {
+      this.diag("finalize.already_terminal", { audioId, status: row.status, row });
       // Already finalized — nothing to do (idempotent re-entry, e.g. duplicate
       // stop or sweep re-run racing a finalize that already completed).
       return;
     }
     if (row.status !== "processing") {
+      this.diag("finalize.unexpected_status", { audioId, status: row.status, row });
       this.logger.error(
         `[recording-service] finalize called for ${audioId} in unexpected status "${row.status}"`,
       );
@@ -628,6 +699,7 @@ export class RecordingService {
     const dir = this.stagingDir(audioId);
     const uploadPath = this.uploadFilePath(audioId);
     const key = this.r2Key(row.groupId, row.meetingId, audioId);
+    this.diag("finalize.paths_resolved", { audioId, row, dir, uploadPath, key });
 
     // Restart-safety: the R2 object may already exist from a prior finalize
     // attempt that uploaded successfully but crashed before the DB CAS to
@@ -639,6 +711,7 @@ export class RecordingService {
     // failed recovery check must not abort finalize, just proceed as if
     // nothing was previously uploaded).
     const existingObject = await this.headObjectFn(key).catch((err) => {
+      this.diag("r2.recovery_check.failed", { audioId, key, ...recordingErrorDetails(err) });
       this.logger.error(`[recording-service] R2 recovery check failed for ${audioId}:`, err);
       this.obs
         .captureError({
@@ -653,6 +726,7 @@ export class RecordingService {
         .catch(() => {});
       return null;
     });
+    this.diag("r2.recovery_check.finished", { audioId, key, existingObject });
     if (existingObject) {
       await this.markReady(audioId, {
         r2Key: key,
@@ -664,6 +738,7 @@ export class RecordingService {
       });
       await this.cleanupStaging(dir);
       await this.notifyFinalized(row.meetingId, audioId, "ready", row.partial);
+      this.diag("finalize.adopted_existing_object", { audioId, key, existingObject });
       return;
     }
 
@@ -675,12 +750,15 @@ export class RecordingService {
       stagedStat = null;
     }
 
+    this.diag("staging.inspected", { audioId, uploadPath, stagedStat });
+
     if (!stagedStat || stagedStat.size === 0) {
       await this.markFailed(audioId, "no-data");
       // Terminal, never retried — safe to reclaim the (empty/near-empty)
       // staging dir immediately (Ticket 14 review finding 10).
       await this.cleanupStaging(dir);
       await this.notifyFinalized(row.meetingId, audioId, "failed", row.partial);
+      this.diag("finalize.no_data", { audioId, uploadPath, row });
       return;
     }
 
@@ -696,6 +774,7 @@ export class RecordingService {
     await this.waitForStagingQuiescence(uploadPath);
 
     const ffmpegAvailable = await this.ffmpeg.isAvailable().catch(() => false);
+    this.diag("ffmpeg.availability_checked", { audioId, ffmpegAvailable });
     if (!ffmpegAvailable) {
       // Fatal beyond this one clip (every finalize will fail identically
       // until ffmpeg is reinstalled/fixed in the container image) — but the
@@ -718,6 +797,7 @@ export class RecordingService {
 
     const remuxedPath = path.join(dir, "out.webm");
     let remuxResult = await this.ffmpeg.remux(uploadPath, remuxedPath);
+    this.diag("ffmpeg.remux.finished", { audioId, uploadPath, remuxedPath, remuxResult });
 
     // Some ffmpeg wrappers/process races can report exit 0 without leaving a
     // usable output. Never upload or mark ready from a missing/empty remux.
@@ -734,6 +814,7 @@ export class RecordingService {
 
     if (remuxResult.ok) {
       const durationSec = await this.ffmpeg.probeDuration(remuxedPath).catch(() => null);
+      this.diag("ffmpeg.probe.finished", { audioId, remuxedPath, durationSec });
 
       // Finding 7: the R2 upload and the subsequent DB persist (markReady)
       // are two DIFFERENT failure domains and must not share a try/catch. A
@@ -745,7 +826,14 @@ export class RecordingService {
       try {
         const uploaded = await this.uploadFn(key, remuxedPath, "audio/webm");
         uploadedSize = uploaded.size;
+        this.diag("r2.upload.finished", { audioId, key, sourcePath: remuxedPath, uploaded });
       } catch (err) {
+        this.diag("r2.upload.failed", {
+          audioId,
+          key,
+          sourcePath: remuxedPath,
+          ...recordingErrorDetails(err),
+        });
         this.logger.error(`[recording-service] upload failed for ${audioId}:`, err);
         this.obs
           .captureError({
@@ -780,7 +868,15 @@ export class RecordingService {
         });
         await this.cleanupStaging(dir);
         await this.notifyFinalized(row.meetingId, audioId, "ready", row.partial);
+        this.diag("finalize.ready", {
+          audioId,
+          key,
+          uploadedSize,
+          durationSec,
+          durationMs: this.now().getTime() - finalizeStartedAt.getTime(),
+        });
       } catch (err) {
+        this.diag("finalize.persist_failed", { audioId, key, ...recordingErrorDetails(err) });
         this.logger.error(
           `[recording-service] DB persist (markReady) failed after a successful upload for ${audioId}:`,
           err,
@@ -1075,7 +1171,10 @@ export class RecordingService {
     const start = this.now().getTime();
     try {
       await this.sweep();
-      await this.obs.heartbeat("recording-sweep", { ok: true, durationMs: this.now().getTime() - start });
+      await this.obs.heartbeat("recording-sweep", {
+        ok: true,
+        durationMs: this.now().getTime() - start,
+      });
     } catch (err) {
       this.logger.error("[recording-service] sweep failed:", err);
       const errorId = await this.obs.captureError({

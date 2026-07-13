@@ -8,6 +8,7 @@ import { DataStore, ERRORS, Server as TusServer, Upload } from "@tus/server";
 import next from "next";
 import postgres from "postgres";
 import { WebSocketServer } from "ws";
+import { audioUploadLocationOptions } from "./lib/audio-recorder/tus-server-config.mjs";
 import { verifyParticipantToken } from "./lib/participant-token.mjs";
 
 const dev = process.env.NODE_ENV !== "production";
@@ -31,6 +32,21 @@ const audioUploadPath = "/api/audio-upload";
 const audioUploadMaxBytes = 500 * 1024 * 1024; // ~500 MB per clip, generous for a 2h opus recording
 const audioStagingBaseDir =
   process.env.AUDIO_STAGING_DIR || path.join(os.tmpdir(), "concerto-audio-staging");
+let recorderDiagnosticSequence = 0;
+
+function recorderDiagnostic(event, context = {}) {
+  console.log(
+    `[RECORDER-DIAG] ${JSON.stringify({
+      version: 1,
+      timestamp: new Date().toISOString(),
+      sequence: ++recorderDiagnosticSequence,
+      side: "server",
+      event,
+      pid: process.pid,
+      ...context,
+    })}`,
+  );
+}
 
 // ─── Staging capacity guard (Ticket 14 review finding 10) ───────────────────
 // The 500 MB `audioUploadMaxBytes` cap above only bounds a *single* upload.
@@ -740,6 +756,14 @@ class AudioStagingStore extends DataStore {
 
   /** POST — creates the staging dir + empty data file + info sidecar. */
   async create(upload) {
+    recorderDiagnostic("staging.create.started", {
+      audioId: upload.id,
+      size: upload.size ?? null,
+      metadata: upload.metadata ?? null,
+      dir: this.dirFor(upload.id),
+      dataPath: this.dataPathFor(upload.id),
+      infoPath: this.infoPathFor(upload.id),
+    });
     await fsp.mkdir(this.dirFor(upload.id), { recursive: true });
     const dataPath = this.dataPathFor(upload.id);
 
@@ -763,11 +787,22 @@ class AudioStagingStore extends DataStore {
       creation_date: upload.creation_date,
     });
     upload.offset = offset;
+    recorderDiagnostic("staging.create.finished", {
+      audioId: upload.id,
+      offset,
+      resumedExistingFile: offset > 0,
+    });
     return upload;
   }
 
   /** PATCH — appends the request body starting at `offset`, returns the new offset. */
   async write(readable, id, offset) {
+    const startedAt = Date.now();
+    recorderDiagnostic("staging.patch.started", {
+      audioId: id,
+      offset,
+      dataPath: this.dataPathFor(id),
+    });
     const newOffset = await new Promise((resolve, reject) => {
       const ws = createWriteStream(this.dataPathFor(id), { flags: "r+", start: offset });
       let bytesWritten = 0;
@@ -791,6 +826,14 @@ class AudioStagingStore extends DataStore {
       await this.writeInfo(id, { ...info, offset: newOffset });
     }
 
+    recorderDiagnostic("staging.patch.finished", {
+      audioId: id,
+      previousOffset: offset,
+      newOffset,
+      bytesWritten: newOffset - offset,
+      durationMs: Date.now() - startedAt,
+    });
+
     return newOffset;
   }
 
@@ -809,17 +852,26 @@ class AudioStagingStore extends DataStore {
       // keep the info-file offset as a fallback
     }
 
-    return new Upload({
+    const upload = new Upload({
       id,
       size: info.size,
       offset,
       metadata: info.metadata ?? undefined,
       creation_date: info.creation_date,
     });
+    recorderDiagnostic("staging.upload.read", {
+      audioId: id,
+      offset,
+      size: info.size ?? null,
+      metadata: info.metadata ?? null,
+      dataPath: this.dataPathFor(id),
+    });
+    return upload;
   }
 
   /** Called if a client ever declares length after a deferred-length creation. */
   async declareUploadLength(id, uploadLength) {
+    recorderDiagnostic("staging.length.declared", { audioId: id, uploadLength });
     const info = await this.readInfo(id);
     if (!info) throw ERRORS.FILE_NOT_FOUND;
     info.size = uploadLength;
@@ -954,16 +1006,35 @@ function createTusServer(sql) {
   // Tus-Extension/Tus-Max-Size headers only) and exposes nothing about any
   // specific recording, so it's intentionally left unauthenticated.
   async function requireActiveRecordingAccess(req, audioId) {
+    recorderDiagnostic("tus.access.started", {
+      audioId,
+      method: req.method,
+      url: req.url,
+      headers: Object.fromEntries(req.headers.entries()),
+    });
     const cookieHeader = req.headers.get("cookie");
     const sessionToken = cookieHeader ? getSessionToken(cookieHeader) : null;
     if (!sessionToken || !hasAllowedOrigin(req.headers.get("origin"))) {
       metrics.tusAuthRejections += 1;
+      recorderDiagnostic("tus.access.rejected", {
+        audioId,
+        method: req.method,
+        reason: !sessionToken ? "missing-session" : "origin-not-allowed",
+        origin: req.headers.get("origin"),
+        cookieHeader,
+      });
       throw { status_code: 401, body: "Unauthorized\n" };
     }
 
     const userId = await verifySessionToken(sql, sessionToken);
     if (!userId) {
       metrics.tusAuthRejections += 1;
+      recorderDiagnostic("tus.access.rejected", {
+        audioId,
+        method: req.method,
+        reason: "invalid-session",
+        sessionToken,
+      });
       throw { status_code: 401, body: "Unauthorized\n" };
     }
 
@@ -976,6 +1047,12 @@ function createTusServer(sql) {
     const row = rows[0];
     if (!row) {
       metrics.tusAuthRejections += 1;
+      recorderDiagnostic("tus.access.rejected", {
+        audioId,
+        method: req.method,
+        userId,
+        reason: "recording-not-found",
+      });
       throw { status_code: 404, body: "Recording not found\n" };
     }
     if (row.status !== "recording") {
@@ -984,10 +1061,24 @@ function createTusServer(sql) {
       // well-behaved tus clients to stop retrying rather than back off and
       // retry (which a 409/5xx would invite).
       metrics.tusAuthRejections += 1;
+      recorderDiagnostic("tus.access.rejected", {
+        audioId,
+        method: req.method,
+        userId,
+        reason: "recording-not-active",
+        status: row.status,
+      });
       throw { status_code: 410, body: "Recording is no longer active\n" };
     }
     if (row.started_by_id !== userId) {
       metrics.tusAuthRejections += 1;
+      recorderDiagnostic("tus.access.rejected", {
+        audioId,
+        method: req.method,
+        userId,
+        reason: "recording-owner-mismatch",
+        startedById: row.started_by_id,
+      });
       throw { status_code: 403, body: "Not authorized for this recording\n" };
     }
 
@@ -1011,6 +1102,14 @@ function createTusServer(sql) {
       const uploadRecorderSessionId = upload?.metadata?.recorderSessionId;
       if (!uploadRecorderSessionId || uploadRecorderSessionId !== row.recorder_session_id) {
         metrics.tusAuthRejections += 1;
+        recorderDiagnostic("tus.access.rejected", {
+          audioId,
+          method: req.method,
+          userId,
+          reason: "recorder-session-mismatch",
+          uploadRecorderSessionId,
+          databaseRecorderSessionId: row.recorder_session_id,
+        });
         throw { status_code: 403, body: "Recorder session mismatch\n" };
       }
     }
@@ -1018,10 +1117,19 @@ function createTusServer(sql) {
     // Stash on the request for onUploadCreate (same request lifecycle, POST
     // only) to avoid a second session lookup.
     req.audioUserId = userId;
+    recorderDiagnostic("tus.access.allowed", {
+      audioId,
+      method: req.method,
+      userId,
+      status: row.status,
+      startedById: row.started_by_id,
+      recorderSessionId: row.recorder_session_id,
+    });
   }
 
   return new TusServer({
     path: audioUploadPath,
+    ...audioUploadLocationOptions,
     datastore: audioStagingStore,
     maxSize: audioUploadMaxBytes,
 
@@ -1047,6 +1155,12 @@ function createTusServer(sql) {
     async onUploadCreate(_req, upload) {
       const audioId = upload.metadata?.audioId;
       const recorderSessionId = upload.metadata?.recorderSessionId;
+      recorderDiagnostic("tus.upload.create.started", {
+        audioId,
+        uploadId: upload.id,
+        recorderSessionId,
+        metadata: upload.metadata ?? null,
+      });
       if (!audioId || !recorderSessionId) {
         metrics.tusAuthRejections += 1;
         throw { status_code: 400, body: "audioId and recorderSessionId metadata are required\n" };
@@ -1069,6 +1183,13 @@ function createTusServer(sql) {
       // fields it didn't need (recorder_session_id, upload_id).
       if (!row || row.recorder_session_id !== recorderSessionId) {
         metrics.tusAuthRejections += 1;
+        recorderDiagnostic("tus.upload.create.rejected", {
+          audioId,
+          uploadId: upload.id,
+          reason: "recorder-session-mismatch",
+          recorderSessionId,
+          databaseRecorderSessionId: row?.recorder_session_id ?? null,
+        });
         throw { status_code: 403, body: "Recorder session mismatch\n" };
       }
 
@@ -1089,6 +1210,17 @@ function createTusServer(sql) {
         // check entirely, so an in-progress recording is never killed by a
         // capacity dip that appeared after it started.
         const capacity = await checkStagingCapacity(audioStagingBaseDir);
+        recorderDiagnostic("tus.capacity.checked", {
+          audioId,
+          ok: capacity.ok,
+          aggregateBytes: capacity.aggregateBytes,
+          freeBytes: capacity.freeBytes,
+          statfsError: capacity.statfsError
+            ? { name: capacity.statfsError.name, message: capacity.statfsError.message }
+            : null,
+          minFreeBytes: AUDIO_STAGING_MIN_FREE_BYTES,
+          maxAggregateBytes: AUDIO_STAGING_MAX_AGGREGATE_BYTES,
+        });
         if (capacity.statfsError) {
           captureServerError(sql, {
             source: "server.mjs",
@@ -1125,9 +1257,20 @@ function createTusServer(sql) {
           };
         }
         await sql`update audio set upload_id = ${upload.id}, updated_at = now() where id = ${audioId}`;
+        recorderDiagnostic("tus.upload.claimed", {
+          audioId,
+          uploadId: upload.id,
+          recorderSessionId,
+        });
       }
 
       metrics.tusUploadsCreated += 1;
+      recorderDiagnostic("tus.upload.create.allowed", {
+        audioId,
+        uploadId: upload.id,
+        recorderSessionId,
+        resumedClaim: Boolean(row.upload_id),
+      });
       return {};
     },
   });
@@ -1146,6 +1289,24 @@ async function main() {
       url.pathname === audioUploadPath || url.pathname.startsWith(`${audioUploadPath}/`);
 
     if (isAudioUpload) {
+      const requestStartedAt = Date.now();
+      recorderDiagnostic("tus.request.received", {
+        method: req.method,
+        url: req.url,
+        httpVersion: req.httpVersion,
+        remoteAddress: req.socket.remoteAddress,
+        headers: req.headers,
+        rawHeaders: req.rawHeaders,
+      });
+      res.once("finish", () => {
+        recorderDiagnostic("tus.request.finished", {
+          method: req.method,
+          url: req.url,
+          statusCode: res.statusCode,
+          responseHeaders: res.getHeaders(),
+          durationMs: Date.now() - requestStartedAt,
+        });
+      });
       // Termination extension is deliberately unsupported — recordings are
       // never client-terminated, only stopped via /api/room/recording/stop
       // — so DELETE is rejected here, before ever reaching the tus Server
