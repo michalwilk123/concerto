@@ -3,6 +3,7 @@
 import { Globe, Link as LinkIcon, Palette, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { useTheme } from "@/components/ThemeProvider";
+import { ThemeScope } from "@/components/ThemeScope";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
@@ -236,103 +237,105 @@ function AppModeHeader({ showGuestAuth = true }: { showGuestAuth?: boolean }) {
   };
 
   return (
-    <header
-      ref={headerRef}
-      className="app-header"
-      style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        height: 56,
-        background: "rgba(var(--bg-secondary-rgb), 0.92)",
-        backdropFilter: "blur(12px)",
-        WebkitBackdropFilter: "blur(12px)",
-        borderBottom: "1px solid var(--border-subtle)",
-        position: "sticky",
-        top: 0,
-        zIndex: 50,
-        boxShadow: "var(--shadow-sm)",
-      }}
-    >
-      <div className="app-header-brand-wrap" style={{ display: "flex", alignItems: "center" }}>
-        <Link
-          className="app-header-brand"
-          href="/dashboard"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            textDecoration: "none",
-            transition: "transform 0.15s ease",
-          }}
-          onMouseEnter={(e) => (e.currentTarget.style.transform = "scale(1.04)")}
-          onMouseLeave={(e) => (e.currentTarget.style.transform = "scale(1)")}
-        >
-          <ConcertoLogo size="sm" />
-        </Link>
-      </div>
-      <div
-        ref={actionsRef}
-        className="app-header-actions"
-        style={{ display: "flex", alignItems: "center" }}
+    <ThemeScope appearance="dark" asChild>
+      <header
+        ref={headerRef}
+        className="app-header"
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          height: 56,
+          background: "rgba(var(--bg-secondary-rgb), 0.92)",
+          backdropFilter: "blur(12px)",
+          WebkitBackdropFilter: "blur(12px)",
+          borderBottom: "1px solid var(--border-subtle)",
+          position: "sticky",
+          top: 0,
+          zIndex: 50,
+          boxShadow: "var(--shadow-sm)",
+        }}
       >
-        <LanguageSelector />
-        {showGuestAuth && <AppearanceSelector />}
-        {isPending ? null : user ? (
-          <>
-            <span
-              className="app-header-username"
-              style={{ fontSize: "0.84rem", color: "var(--text-secondary)" }}
-            >
-              {user.name}
-            </span>
-            {isAdmin && (
-              <Badge
-                label={t("appHeader.admin")}
-                color="linear-gradient(135deg, #22c55e, #16a34a)"
-              />
-            )}
-            {isAdmin && (
-              <Button asChild variant="secondary" size="sm">
-                <Link href="/dashboard/manage">{t("common.navigation.manage")}</Link>
+        <div className="app-header-brand-wrap" style={{ display: "flex", alignItems: "center" }}>
+          <Link
+            className="app-header-brand"
+            href="/dashboard"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              textDecoration: "none",
+              transition: "transform 0.15s ease",
+            }}
+            onMouseEnter={(e) => (e.currentTarget.style.transform = "scale(1.04)")}
+            onMouseLeave={(e) => (e.currentTarget.style.transform = "scale(1)")}
+          >
+            <ConcertoLogo size="sm" />
+          </Link>
+        </div>
+        <div
+          ref={actionsRef}
+          className="app-header-actions"
+          style={{ display: "flex", alignItems: "center" }}
+        >
+          <LanguageSelector />
+          {showGuestAuth && <AppearanceSelector />}
+          {isPending ? null : user ? (
+            <>
+              <span
+                className="app-header-username"
+                style={{ fontSize: "0.84rem", color: "var(--text-secondary)" }}
+              >
+                {user.name}
+              </span>
+              {isAdmin && (
+                <Badge
+                  label={t("appHeader.admin")}
+                  color="linear-gradient(135deg, #22c55e, #16a34a)"
+                />
+              )}
+              {isAdmin && (
+                <Button asChild variant="secondary" size="sm">
+                  <Link href="/dashboard/manage">{t("common.navigation.manage")}</Link>
+                </Button>
+              )}
+              <Button variant="secondary" size="sm" onClick={handleLogout}>
+                {t("common.actions.logout")}
               </Button>
-            )}
-            <Button variant="secondary" size="sm" onClick={handleLogout}>
-              {t("common.actions.logout")}
-            </Button>
-          </>
-        ) : !showGuestAuth ? null : (
-          <ButtonGroup
-            ref={authRef}
-            className="app-header-auth-buttons"
-            size="sm"
-            variant="toolbar"
-            items={[
-              {
-                id: "signIn",
-                label: t("common.auth.signIn"),
-                asChild: true,
-                children: (
-                  <Link href="/login" style={{ color: "inherit" }}>
-                    {t("common.auth.signIn")}
-                  </Link>
-                ),
-              },
-              {
-                id: "register",
-                label: t("common.auth.register"),
-                tone: "primary",
-                asChild: true,
-                children: (
-                  <Link href="/register" style={{ color: "inherit" }}>
-                    {t("common.auth.register")}
-                  </Link>
-                ),
-              },
-            ]}
-          />
-        )}
-      </div>
-    </header>
+            </>
+          ) : !showGuestAuth ? null : (
+            <ButtonGroup
+              ref={authRef}
+              className="app-header-auth-buttons"
+              size="sm"
+              variant="toolbar"
+              items={[
+                {
+                  id: "signIn",
+                  label: t("common.auth.signIn"),
+                  asChild: true,
+                  children: (
+                    <Link href="/login" style={{ color: "inherit" }}>
+                      {t("common.auth.signIn")}
+                    </Link>
+                  ),
+                },
+                {
+                  id: "register",
+                  label: t("common.auth.register"),
+                  tone: "primary",
+                  asChild: true,
+                  children: (
+                    <Link href="/register" style={{ color: "inherit" }}>
+                      {t("common.auth.register")}
+                    </Link>
+                  ),
+                },
+              ]}
+            />
+          )}
+        </div>
+      </header>
+    </ThemeScope>
   );
 }
 
@@ -387,125 +390,128 @@ function RoomHeader(props: Extract<AppHeaderProps, { mode: "room" }>) {
   });
 
   return (
-    <header
-      ref={headerRef}
-      style={{
-        padding: "var(--space-md) var(--space-lg)",
-        background: "rgba(var(--bg-secondary-rgb), 0.92)",
-        backdropFilter: "blur(12px)",
-        WebkitBackdropFilter: "blur(12px)",
-        borderBottom: "1px solid var(--border-subtle)",
-        display: "flex",
-        justifyContent: "space-between",
-        alignItems: "center",
-        gap: "var(--space-lg)",
-        flexShrink: 0,
-        boxShadow: "var(--shadow-sm)",
-      }}
-    >
-      <Link
-        href="/dashboard"
-        title={t("appHeader.returnToDashboard")}
+    <ThemeScope appearance="dark" asChild>
+      <header
+        ref={headerRef}
+        className="app-header"
         style={{
+          padding: "var(--space-md) var(--space-lg)",
+          background: "rgba(var(--bg-secondary-rgb), 0.92)",
+          backdropFilter: "blur(12px)",
+          WebkitBackdropFilter: "blur(12px)",
+          borderBottom: "1px solid var(--border-subtle)",
           display: "flex",
+          justifyContent: "space-between",
           alignItems: "center",
+          gap: "var(--space-lg)",
           flexShrink: 0,
-          cursor: "pointer",
-          transition: "transform 0.15s ease",
+          boxShadow: "var(--shadow-sm)",
         }}
-        onMouseEnter={(e) => (e.currentTarget.style.transform = "scale(1.04)")}
-        onMouseLeave={(e) => (e.currentTarget.style.transform = "scale(1)")}
       >
-        <ConcertoLogo size="md" />
-      </Link>
+        <Link
+          href="/dashboard"
+          title={t("appHeader.returnToDashboard")}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            flexShrink: 0,
+            cursor: "pointer",
+            transition: "transform 0.15s ease",
+          }}
+          onMouseEnter={(e) => (e.currentTarget.style.transform = "scale(1.04)")}
+          onMouseLeave={(e) => (e.currentTarget.style.transform = "scale(1)")}
+        >
+          <ConcertoLogo size="md" />
+        </Link>
 
-      <div ref={titleRef} style={{ flex: 1, minWidth: 0 }}>
+        <div ref={titleRef} style={{ flex: 1, minWidth: 0 }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "var(--space-sm)",
+            }}
+          >
+            <code
+              style={{
+                margin: 0,
+                fontSize: "1.1rem",
+                fontWeight: 600,
+                fontFamily: "monospace",
+                letterSpacing: "0.05em",
+                color: "var(--text-primary)",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+                maxWidth: "min(200px, 30vw)",
+              }}
+            >
+              {meetingId}
+            </code>
+            <Button
+              variant="ghost"
+              size="sm"
+              iconStart={<LinkIcon size={14} />}
+              onClick={onCopyLink}
+              title={t("common.actions.copyRoomLink")}
+            >
+              {t("common.actions.copyRoomLink")}
+            </Button>
+          </div>
+          <TextInput
+            variant="transparent"
+            value={roomDescription}
+            onChange={(e) => onRoomDescriptionChange(e.target.value)}
+            onBlur={onRoomDescriptionBlur}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.currentTarget.blur();
+              }
+            }}
+            placeholder={canEditDescription ? t("appHeader.addDescription") : ""}
+            readOnly={!canEditDescription}
+            style={{
+              marginTop: "var(--space-xs)",
+              fontSize: "0.8rem",
+              width: "100%",
+              maxWidth: 400,
+              cursor: canEditDescription ? "text" : "default",
+            }}
+          />
+        </div>
+
         <div
+          ref={actionsRef}
           style={{
             display: "flex",
             alignItems: "center",
             gap: "var(--space-sm)",
+            flexShrink: 0,
           }}
         >
-          <code
-            style={{
-              margin: 0,
-              fontSize: "1.1rem",
-              fontWeight: 600,
-              fontFamily: "monospace",
-              letterSpacing: "0.05em",
-              color: "var(--text-primary)",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-              maxWidth: "min(200px, 30vw)",
-            }}
-          >
-            {meetingId}
-          </code>
+          <Button asChild variant="ghost" size="sm">
+            <Link href="/dashboard">{t("common.navigation.dashboard")}</Link>
+          </Button>
+
+          <LanguageSelector />
+          <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
+            {participantName}
+          </span>
+          <RoleBadge role={participantRole} />
+
           <Button
-            variant="ghost"
+            className="sidebar-toggle-btn"
+            variant="secondary"
             size="sm"
-            iconStart={<LinkIcon size={14} />}
-            onClick={onCopyLink}
-            title={t("common.actions.copyRoomLink")}
+            onClick={onSidebarToggle}
+            iconStart={sidebarOpen ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}
+            title={sidebarOpen ? t("common.actions.closeSidebar") : t("common.actions.openSidebar")}
           >
-            {t("common.actions.copyRoomLink")}
+            {sidebarOpen ? t("common.actions.closeSidebar") : t("common.actions.openSidebar")}
           </Button>
         </div>
-        <TextInput
-          variant="transparent"
-          value={roomDescription}
-          onChange={(e) => onRoomDescriptionChange(e.target.value)}
-          onBlur={onRoomDescriptionBlur}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.currentTarget.blur();
-            }
-          }}
-          placeholder={canEditDescription ? t("appHeader.addDescription") : ""}
-          readOnly={!canEditDescription}
-          style={{
-            marginTop: "var(--space-xs)",
-            fontSize: "0.8rem",
-            width: "100%",
-            maxWidth: 400,
-            cursor: canEditDescription ? "text" : "default",
-          }}
-        />
-      </div>
-
-      <div
-        ref={actionsRef}
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "var(--space-sm)",
-          flexShrink: 0,
-        }}
-      >
-        <Button asChild variant="ghost" size="sm">
-          <Link href="/dashboard">{t("common.navigation.dashboard")}</Link>
-        </Button>
-
-        <LanguageSelector />
-        <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
-          {participantName}
-        </span>
-        <RoleBadge role={participantRole} />
-
-        <Button
-          className="sidebar-toggle-btn"
-          variant="secondary"
-          size="sm"
-          onClick={onSidebarToggle}
-          iconStart={sidebarOpen ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}
-          title={sidebarOpen ? t("common.actions.closeSidebar") : t("common.actions.openSidebar")}
-        >
-          {sidebarOpen ? t("common.actions.closeSidebar") : t("common.actions.openSidebar")}
-        </Button>
-      </div>
-    </header>
+      </header>
+    </ThemeScope>
   );
 }
 

@@ -4,6 +4,7 @@ import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { HelpCircle } from "lucide-react";
 import * as React from "react";
 
+import { useThemeScopeAppearance } from "@/components/ThemeScope";
 import { cn } from "@/lib/utils";
 
 /**
@@ -32,12 +33,19 @@ interface TooltipProps {
 
 /** Simple hover/focus tooltip. Each instance owns its own Provider, so it works standalone anywhere. */
 export function Tooltip({ content, side = "top", children }: TooltipProps) {
+  const scopedAppearance = useThemeScopeAppearance();
+
   return (
     <TooltipPrimitive.Provider delayDuration={200}>
       <TooltipPrimitive.Root>
         <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
         <TooltipPrimitive.Portal>
-          <TooltipPrimitive.Content side={side} sideOffset={6} className={tooltipContentClass}>
+          <TooltipPrimitive.Content
+            side={side}
+            sideOffset={6}
+            className={tooltipContentClass}
+            data-theme-scope={scopedAppearance}
+          >
             {content}
           </TooltipPrimitive.Content>
         </TooltipPrimitive.Portal>
@@ -62,6 +70,7 @@ interface HelpTipProps {
  */
 export function HelpTip({ label, content, side = "top" }: HelpTipProps) {
   const [open, setOpen] = React.useState(false);
+  const scopedAppearance = useThemeScopeAppearance();
 
   return (
     <TooltipPrimitive.Provider delayDuration={200}>
@@ -82,7 +91,12 @@ export function HelpTip({ label, content, side = "top" }: HelpTipProps) {
           </button>
         </TooltipPrimitive.Trigger>
         <TooltipPrimitive.Portal>
-          <TooltipPrimitive.Content side={side} sideOffset={6} className={tooltipContentClass}>
+          <TooltipPrimitive.Content
+            side={side}
+            sideOffset={6}
+            className={tooltipContentClass}
+            data-theme-scope={scopedAppearance}
+          >
             {content}
           </TooltipPrimitive.Content>
         </TooltipPrimitive.Portal>

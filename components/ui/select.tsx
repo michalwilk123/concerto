@@ -4,6 +4,7 @@ import * as SelectPrimitive from "@radix-ui/react-select";
 import { Check, ChevronDown } from "lucide-react";
 import * as React from "react";
 
+import { useThemeScopeAppearance } from "@/components/ThemeScope";
 import { cn } from "@/lib/utils";
 import { logElementVisuals } from "@/lib/visual-debug";
 
@@ -71,6 +72,7 @@ const SelectContent = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof SelectPrimitive.Content>
 >(({ className, children, position = "popper", ...props }, ref) => {
   const contentRef = React.useRef<React.ComponentRef<typeof SelectPrimitive.Content> | null>(null);
+  const scopedAppearance = useThemeScopeAppearance();
 
   React.useEffect(() => {
     const content = contentRef.current;
@@ -105,6 +107,7 @@ const SelectContent = React.forwardRef<
         )}
         position={position}
         {...props}
+        data-theme-scope={scopedAppearance}
       >
         <SelectPrimitive.Viewport
           className={cn(
