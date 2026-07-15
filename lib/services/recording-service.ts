@@ -84,22 +84,27 @@ export function defaultStagingBaseDir(): string {
 
 // ─── Pure helpers (unit-testable without DB/fs/ffmpeg) ─────────────────────
 
-/** `<meeting name> — <en-GB medium date, HH:mm>` in the meeting's timezone (fallback UTC). */
+const MAX_RECORDING_NAME_LENGTH = 32;
+const RECORDING_TIMESTAMP_LENGTH = 14;
+const RECORDING_NAME_SEPARATOR = " · ";
+const MAX_MEETING_NAME_LENGTH =
+  MAX_RECORDING_NAME_LENGTH - RECORDING_TIMESTAMP_LENGTH - RECORDING_NAME_SEPARATOR.length;
+
+/** A recording name no longer than 32 characters in the meeting's timezone. */
 export function generateRecordingName(
   meetingName: string,
   startedAt: Date,
   timezone: string | null,
 ): string {
   const zone = timezone && isValidTimezone(timezone) ? timezone : "UTC";
-  const formatted = DateTime.fromJSDate(startedAt, { zone })
-    .setLocale("en-GB")
-    .toLocaleString({
-      ...DateTime.DATE_MED,
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    });
-  return `${meetingName} — ${formatted}`;
+  const formatted = DateTime.fromJSDate(startedAt, { zone }).toFormat("dd/LL/yy HH:mm");
+  const meetingNameCharacters = [...meetingName.trim()];
+  const compactMeetingName =
+    meetingNameCharacters.length > MAX_MEETING_NAME_LENGTH
+      ? `${meetingNameCharacters.slice(0, MAX_MEETING_NAME_LENGTH - 1).join("")}…`
+      : meetingNameCharacters.join("");
+
+  return `${compactMeetingName}${RECORDING_NAME_SEPARATOR}${formatted}`;
 }
 
 export type SweepAction =

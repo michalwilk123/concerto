@@ -24,10 +24,26 @@ function uniqueId(prefix: string): string {
 // ─── Pure state-machine unit tests (no DB/fs/ffmpeg — the core "test the
 // state machine, not ffmpeg itself" ask) ────────────────────────────────────
 
-test("generateRecordingName: formats en-GB medium date + HH:mm in the given timezone", () => {
+test("generateRecordingName: uses a compact fixed-width date and time", () => {
   const startedAt = new Date("2026-07-09T14:30:00.000Z");
   const name = generateRecordingName("Rehearsal", startedAt, "UTC");
-  assert.equal(name, "Rehearsal — 9 Jul 2026, 14:30");
+  assert.equal(name, "Rehearsal · 09/07/26 14:30");
+});
+
+test("generateRecordingName: truncates long meeting names to a stable 32-character maximum", () => {
+  const startedAt = new Date("2026-07-15T07:54:00.000Z");
+  const name = generateRecordingName("sPOTKANIE's meeting", startedAt, "UTC");
+
+  assert.equal(name, "sPOTKANIE's me… · 15/07/26 07:54");
+  assert.equal([...name].length, 32);
+});
+
+test("generateRecordingName: keeps short meeting names without padding", () => {
+  const startedAt = new Date("2026-07-15T07:54:00.000Z");
+  const name = generateRecordingName("X", startedAt, "UTC");
+
+  assert.equal(name, "X · 15/07/26 07:54");
+  assert.ok([...name].length <= 32);
 });
 
 test("generateRecordingName: falls back to UTC for a null/invalid timezone", () => {
@@ -46,7 +62,7 @@ test("generateRecordingName: honors a real IANA zone (offset applied)", () => {
   const startedAt = new Date("2026-07-09T23:30:00.000Z"); // 23:30 UTC
   // Europe/Warsaw is UTC+2 in July -> 01:30 the next day
   const name = generateRecordingName("Rehearsal", startedAt, "Europe/Warsaw");
-  assert.equal(name, "Rehearsal — 10 Jul 2026, 01:30");
+  assert.equal(name, "Rehearsal · 10/07/26 01:30");
 });
 
 test("classifyActiveRecording: none when staging is fresh and under all thresholds", () => {

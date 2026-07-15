@@ -797,8 +797,18 @@ export function MeetingAudioClipsPanel() {
             : t("audio.startedByUnknown");
 
           const title = (
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            <span
+              style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, width: "100%" }}
+            >
+              <span
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+              >
                 {clip.name}
               </span>
               {!isReady && (
