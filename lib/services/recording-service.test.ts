@@ -27,24 +27,26 @@ function uniqueId(prefix: string): string {
 test("generateRecordingName: uses a compact fixed-width date and time", () => {
   const startedAt = new Date("2026-07-09T14:30:00.000Z");
   const name = generateRecordingName("Rehearsal", startedAt, "UTC");
-  assert.equal(name, "Rehearsal 09/07 14:30");
+  assert.equal(name, "Rehearsal09/07-14:30");
 });
 
 test("generateRecordingName: cuts long meeting names without an ellipsis", () => {
   const startedAt = new Date("2026-07-15T07:54:00.000Z");
   const name = generateRecordingName("sPOTKANIE's meeting", startedAt, "UTC");
 
-  assert.equal(name, "sPOTKANIE' 15/07 07:54");
+  assert.equal(name, "sPOTKANIE'15/07-07:54");
   assert.equal(name.includes("…"), false);
-  assert.equal([...name].length, 22);
+  assert.equal(/\s/.test(name), false);
+  assert.equal([...name].length, 21);
 });
 
 test("generateRecordingName: keeps short meeting names without padding", () => {
   const startedAt = new Date("2026-07-15T07:54:00.000Z");
-  const name = generateRecordingName("X", startedAt, "UTC");
+  const name = generateRecordingName("X Y", startedAt, "UTC");
 
-  assert.equal(name, "X 15/07 07:54");
-  assert.ok([...name].length <= 22);
+  assert.equal(name, "XY15/07-07:54");
+  assert.equal(/\s/.test(name), false);
+  assert.ok([...name].length <= 21);
 });
 
 test("generateRecordingName: falls back to UTC for a null/invalid timezone", () => {
@@ -63,7 +65,7 @@ test("generateRecordingName: honors a real IANA zone (offset applied)", () => {
   const startedAt = new Date("2026-07-09T23:30:00.000Z"); // 23:30 UTC
   // Europe/Warsaw is UTC+2 in July -> 01:30 the next day
   const name = generateRecordingName("Rehearsal", startedAt, "Europe/Warsaw");
-  assert.equal(name, "Rehearsal 10/07 01:30");
+  assert.equal(name, "Rehearsal10/07-01:30");
 });
 
 test("classifyActiveRecording: none when staging is fresh and under all thresholds", () => {
