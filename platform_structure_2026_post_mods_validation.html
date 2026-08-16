@@ -1,0 +1,579 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Platform Structure 2026 POST MODS — Annotated Copy</title>
+  <style>
+    :root {
+      --bg: #e7e5df;
+      --paper: #fffdf8;
+      --ink: #161616;
+      --muted: #5f6368;
+      --line: #d8d4ca;
+      --accent: #6d28d9;
+      --completed: #16a34a;
+      --partial: #d97706;
+      --missing: #dc2626;
+      --problematic: #ea580c;
+      --sidebar: #111827;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "Times New Roman", Times, serif;
+      line-height: 1.42;
+    }
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 16px;
+      background: rgba(17, 24, 39, .94);
+      color: #f9fafb;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      border-bottom: 1px solid rgba(255,255,255,.12);
+    }
+    .topbar strong { font-size: .95rem; }
+    .topbar span { color: #cbd5e1; font-size: .82rem; }
+    .topbar button {
+      border: 1px solid rgba(255,255,255,.25);
+      background: rgba(255,255,255,.08);
+      color: #f9fafb;
+      border-radius: 999px;
+      padding: 7px 11px;
+      cursor: pointer;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 380px;
+      gap: 20px;
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 24px;
+    }
+    .pages { display: grid; gap: 22px; justify-content: center; }
+    .page {
+      width: min(794px, calc(100vw - 48px));
+      min-height: 1123px;
+      background: var(--paper);
+      padding: 68px 72px;
+      box-shadow: 0 14px 50px rgba(0,0,0,.18);
+      border: 1px solid rgba(0,0,0,.08);
+    }
+    h1, h2, h3 { font-weight: 700; margin: 0 0 18px; }
+    h1 { font-size: 22px; }
+    h2 { font-size: 20px; margin-top: 10px; }
+    h3 { font-size: 18px; margin-top: 24px; }
+    p { margin: 0 0 14px; }
+    ol, ul { margin-top: 0; margin-bottom: 16px; }
+    li { margin: 5px 0; }
+    .indent { margin-left: 28px; }
+    .page-break-label {
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #6b7280;
+      font-size: 12px;
+      text-align: center;
+      margin-top: 28px;
+    }
+    .ann {
+      cursor: pointer;
+      border-radius: 4px;
+      padding: 1px 2px;
+      transition: background .12s ease, box-shadow .12s ease;
+      text-decoration: underline;
+      text-decoration-style: dotted;
+      text-decoration-thickness: 1px;
+      text-underline-offset: 3px;
+    }
+    .ann:hover, .ann.active {
+      background: #ede9fe;
+      box-shadow: 0 0 0 2px #ede9fe;
+    }
+    .ann.completed { text-decoration-color: var(--completed); }
+    .ann.partial { text-decoration-color: var(--partial); }
+    .ann.missing { text-decoration-color: var(--missing); }
+    .ann.problematic { text-decoration-color: var(--problematic); }
+    .sidebar {
+      position: sticky;
+      top: 62px;
+      height: calc(100vh - 86px);
+      background: var(--sidebar);
+      color: #e5e7eb;
+      border-radius: 18px;
+      border: 1px solid rgba(255,255,255,.12);
+      box-shadow: 0 18px 60px rgba(0,0,0,.22);
+      overflow: hidden;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    .side-head { padding: 18px; border-bottom: 1px solid rgba(255,255,255,.12); }
+    .side-head h2 { color: #f9fafb; font-family: inherit; font-size: 18px; margin: 0 0 8px; }
+    .side-body { padding: 18px; overflow: auto; height: calc(100% - 74px); }
+    .pill {
+      display: inline-block;
+      border-radius: 999px;
+      padding: 4px 9px;
+      font-size: 12px;
+      font-weight: 800;
+      text-transform: uppercase;
+      margin-bottom: 12px;
+    }
+    .pill.Completed { background: var(--completed); color: #052e16; }
+    .pill.Partial { background: var(--partial); color: #451a03; }
+    .pill.Missing { background: var(--missing); color: #450a0a; }
+    .pill.Problematic { background: var(--problematic); color: #431407; }
+    .side-body h3 {
+      color: #f9fafb;
+      font-family: inherit;
+      font-size: 13px;
+      letter-spacing: .04em;
+      text-transform: uppercase;
+      margin: 18px 0 6px;
+    }
+    .side-body p { color: #cbd5e1; margin: 0 0 10px; }
+    .side-body code { background: rgba(255,255,255,.1); padding: 2px 5px; border-radius: 5px; }
+    .empty { color: #94a3b8; }
+    @media (max-width: 1050px) {
+      .layout { grid-template-columns: 1fr; }
+      .sidebar {
+        position: fixed;
+        inset: auto 12px 12px 12px;
+        height: 45vh;
+        z-index: 30;
+      }
+      .page { padding: 42px 34px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div>
+      <strong>Annotated PDF copy</strong>
+      <span>Click any underlined sentence or bullet to see implementation status.</span>
+    </div>
+    <button type="button" id="clearSelection">Clear selection</button>
+  </div>
+
+  <div class="layout">
+    <main class="pages">
+      <section class="page">
+        <h1><span class="ann partial" data-id="project-description">Project Description</span></h1>
+        <p><span class="ann partial" data-id="aim">The aim of the project is building a system for collaborative work on music composition and performing, enabling remote collaboration between musicians, teachers, and students.</span> <span class="ann partial" data-id="education">The platform will be designed to support music education by providing tools for conducting online lessons, communication, storing music sessions especially video and notes as well as managing the whole courses lead by different orchestras.</span> <span class="ann partial" data-id="goal">The goal will be reach by building an application that meets requirements of musicians and educators in terms of remote collaboration, taking into account the specific requirements of music education and orchestra performances .</span></p>
+
+        <p>The system's requirements includes following key assumptions :</p>
+        <ol>
+          <li><span class="ann partial" data-id="devices"><strong>Platform Availability on Various Devices:</strong> The application was to be accessible on both desktop computers and mobile devices.</span></li>
+          <li><span class="ann partial" data-id="import-export"><strong>Data Import and Export:</strong> The platform is designed to allow easy uploading, storage and downloading of project materials, including audio, video and documentation, in order to support orchestras’ archiving, organizational work and communication across organizations.</span></li>
+          <li><span class="ann problematic" data-id="security-assumption"><strong>Data Security and Privacy:</strong> The security mechanisms will be implemented, including data encryption, user authentication, and protection against unauthorized access.</span></li>
+          <li><span class="ann partial" data-id="flex-scale"><strong>Flexibility and Scalability:</strong> The will offer flexible and easy to extension with new features, with the ability to scale depending on the number of users and server load as well as adaptation for different languages</span></li>
+        </ol>
+
+        <p>The application is planed to offer a range of advanced functionalities that will cover user requirements both students, teachers and orchestra members to support remote music education specially:</p>
+        <ol>
+          <li><strong>Storing and music Sessions:</strong>
+            <ul>
+              <li><span class="ann problematic" data-id="record-auto">Users can record music sessions, which are automatically saved and available for playback at any time.</span></li>
+              <li><span class="ann missing" data-id="record-tags">Recordings can be tagged and assigned to specific courses or students, making it easier to browse and manage materials later.</span></li>
+              <li><span class="ann partial" data-id="record-archive">The system allows the creation of a recording archive, which can be used by both teachers and students for progress analysis.</span></li>
+            </ul>
+          </li>
+          <li><strong>Course and Educational Material Management:</strong>
+            <ul>
+              <li><span class="ann missing" data-id="courses">Teachers will have the ability to create and manage courses, add students, assign tasks, and upload educational materials.</span></li>
+              <li><span class="ann missing" data-id="course-repo">Each course has its own repository of materials, where files, recordings, scores, and other resources needed for music learning can be added.</span></li>
+            </ul>
+          </li>
+        </ol>
+        <div class="page-break-label">Page 1</div>
+      </section>
+
+      <section class="page">
+        <ul>
+          <li><span class="ann missing" data-id="quizzes">The system also supports the creation of quizzes, surveys, and other interactive elements that can be used within courses.</span></li>
+        </ul>
+
+        <ol start="3">
+          <li><strong>Communication and Collaboration:</strong>
+            <ul>
+              <li><span class="ann partial" data-id="built-chat">The built-in chat system allows real-time communication youth operators and organisations.</span></li>
+              <li><span class="ann missing" data-id="forum">The discussion forum functionality enables long-term discussions, knowledge sharing, and exchange of experiences among course youth operators and organisations.</span></li>
+            </ul>
+          </li>
+          <li><strong>User and Permission Management:</strong>
+            <ul>
+              <li><span class="ann completed" data-id="roles">The system supports different user roles: students, teachers, and administrators. Each role has specific permissions for managing courses, materials, and communication.</span></li>
+              <li><span class="ann partial" data-id="admin-panel">Administrators have access to a management panel where they can create new accounts, assign roles, reset passwords, and monitor user activity.</span></li>
+            </ul>
+          </li>
+          <li><strong>Security and Privacy:</strong>
+            <ul>
+              <li><span class="ann problematic" data-id="https-jwt">The application uses HTTPS protocols and JWT (JSON Web Token) to secure user sessions and authorize access to resources.</span></li>
+              <li><span class="ann problematic" data-id="encrypted-data">All data stored in the system, both textual and multimedia, is encrypted and protected from unauthorized access.</span></li>
+              <li><span class="ann partial" data-id="access-levels">The system also features access control mechanisms that allow defining access levels to specific resources for different user groups.</span></li>
+            </ul>
+          </li>
+        </ol>
+        <div class="page-break-label">Page 2</div>
+      </section>
+
+      <section class="page">
+        <h1><span class="ann partial" data-id="platform-structure">Platform Structure</span></h1>
+        <p><span class="ann completed" data-id="browser">The platform will have a browser version,</span><br>
+        <span class="ann partial" data-id="android">and Android version</span> <span class="ann partial" data-id="ios">and an IOS version (optional)</span><br>
+        <span class="ann partial" data-id="mobile-visual"> (page visualization adapted for mobile)</span><br>
+        <span class="ann missing" data-id="team-hardware">Team: 4 people for each mobility<br>
+        Hardware will be needed to build the servers, + administration</span></p>
+
+        <h2><span class="ann missing" data-id="access-page">1 Access page</span></h2>
+        <p><strong>Login:</strong><br>
+        <span class="ann missing" data-id="no-login">I suggest in this case we do not have a login for each user. A standard user, for example a student, must be able to access the platform with no login.</span> <span class="ann missing" data-id="teacher-login">Login will be required just for music teacher to access to the loading functions of the platform.</span></p>
+
+        <p><strong>Language:</strong><br>
+        <span class="ann partial" data-id="languages">The platform must be in a multilingual setting. English, Italian, French, Polish, Catalan</span></p>
+
+        <h2><span class="ann partial" data-id="choose-orchestra">2 Choose the Orchestra</span></h2>
+        <p><span class="ann partial" data-id="language-to-orchestra">Once the user choose the language we go into a page where you can choose the orchestra material to look at</span><br>
+        <span class="ann missing" data-id="orchestra-names">Emilla MoltiMondi<br>
+        Riborquestra<br>
+        Cité De La Musique</span></p>
+
+        <h2><span class="ann missing" data-id="orchestra-page">3 Orchestra page</span></h2>
+        <p><span class="ann missing" data-id="orchestra-sections">Each orchestra page will have the same structure and same sections:</span></p>
+        <ol>
+          <li><span class="ann missing" data-id="section-repertoires">Repertoires</span></li>
+          <li><span class="ann missing" data-id="section-calendar">Calendar</span></li>
+          <li><span class="ann missing" data-id="section-media">Media</span></li>
+        </ol>
+        <div class="page-break-label">Page 3</div>
+      </section>
+
+      <section class="page">
+        <h2>Section 1 Repertoires</h2>
+        <p>The section structure will be:</p>
+        <ol>
+          <li><span class="ann partial" data-id="rep-root">Repertoires (Folder)</span>
+            <ol type="a">
+              <li><span class="ann partial" data-id="rep-a">Repertoire A (Folder)</span></li>
+              <li><span class="ann partial" data-id="rep-b">Repertoire B (Folder)</span></li>
+              <li><span class="ann partial" data-id="rep-c">Repertoire C (Folder)</span></li>
+              <li><span class="ann partial" data-id="rep-etc">ecc</span></li>
+            </ol>
+          </li>
+          <li><span class="ann partial" data-id="rep-folder">Repertoire A (Folder)</span>
+            <ol type="a">
+              <li><span class="ann partial" data-id="tune-a">Tune A (Folder)</span></li>
+              <li><span class="ann partial" data-id="tune-b">Tune B (Folder)</span></li>
+              <li><span class="ann partial" data-id="tune-etc">ecc</span></li>
+            </ol>
+          </li>
+          <li><span class="ann partial" data-id="tune-structure">Tune A</span>
+            <ol type="a">
+              <li><span class="ann partial" data-id="sheet-folder">Sheet music (Folder)</span>
+                <ol type="i">
+                  <li><span class="ann missing" data-id="sheet-singers">Sheet music for singers</span></li>
+                  <li><span class="ann missing" data-id="sheet-guitars">Sheet music for guitars</span></li>
+                  <li><span class="ann missing" data-id="sheet-piano">Sheet music for piano</span></li>
+                  <li><span class="ann missing" data-id="sheet-each">Sheet music for each instrument</span></li>
+                </ol>
+              </li>
+              <li><span class="ann partial" data-id="audio-folder">Audio (Folder)</span>
+                <ol type="i">
+                  <li><span class="ann partial" data-id="general-audio">General audio</span></li>
+                  <li><span class="ann partial" data-id="additional-audio">Additional audio?</span></li>
+                </ol>
+              </li>
+              <li><span class="ann partial" data-id="video-folder">Video (Folder)</span>
+                <ol type="i">
+                  <li><span class="ann missing" data-id="video-piano">Video for piano comping</span></li>
+                  <li><span class="ann missing" data-id="video-guitar">Video for guitar chords</span></li>
+                  <li><span class="ann missing" data-id="video-singers">Video for singers</span></li>
+                </ol>
+              </li>
+            </ol>
+          </li>
+        </ol>
+        <div class="page-break-label">Page 4</div>
+      </section>
+
+      <section class="page">
+        <h2>Section 2 Calendar</h2>
+        <p><span class="ann missing" data-id="calendar-purpose">This section is dedicated to coordination, scheduling, and communication among the partners involved in the Erasmus project. Its main purpose is to support the organizational and collaborative needs of the project, facilitating both internal coordination and exchanges between orchestras, organizations, and youth operators.</span></p>
+
+        <p>The section structure will be:</p>
+        <ol>
+          <li><strong><span class="ann missing" data-id="general-calendar">General Calendar of the Erasmus Project</span></strong></li>
+        </ol>
+        <p class="indent"><span class="ann missing" data-id="calendar-overview">This calendar provides a global overview of all the main activities related to the Erasmus project.</span></p>
+        <p class="indent">It includes:</p>
+        <ul class="indent">
+          <li><span class="ann missing" data-id="mobilities">international mobilities and exchanges;</span></li>
+          <li><span class="ann missing" data-id="transnational-meetings">transnational meetings (online and in presence);</span></li>
+          <li><span class="ann missing" data-id="shared-workshops">shared workshops, laboratories, and training activities;</span></li>
+          <li><span class="ann missing" data-id="milestones">project milestones, deadlines, and key phases.</span></li>
+        </ul>
+        <p><span class="ann missing" data-id="calendar-admin">The general calendar is accessible to all users and serves as a common reference point for the entire partnership, but it can be edited only by administrators.</span></p>
+
+        <ol start="2">
+          <li><strong><span class="ann missing" data-id="chosen-calendar">Calendar of the Chosen Orchestra</span></strong></li>
+        </ol>
+        <p><span class="ann missing" data-id="orchestra-calendar-purpose">Each orchestra has its own dedicated calendar, focused on its specific activities. This calendar allows partners to follow the internal life of the chosen orchestra while maintaining coherence with the overall Erasmus project timeline.</span></p>
+        <p><span class="ann missing" data-id="calendar-depends">The orchestra’s calendar depends on the orchestra selected after accessing the platform and choosing the orchestra page.</span></p>
+        <p>The calendar includes:</p>
+        <ul>
+          <li><span class="ann missing" data-id="rehearsals">rehearsals and regular meetings;</span></li>
+          <li><span class="ann missing" data-id="local-workshops">local workshops and educational activities;</span></li>
+          <li><span class="ann missing" data-id="concerts">concerts and public events;</span></li>
+          <li><span class="ann missing" data-id="prep-phases">preparation phases related to Erasmus mobilities and follow-up activities.</span></li>
+        </ul>
+        <div class="page-break-label">Page 5</div>
+      </section>
+
+      <section class="page">
+        <p><span class="ann missing" data-id="calendar-independent">Each orchestra calendar can be viewed independently, while selected events can also be displayed in the general Erasmus calendar when relevant.</span></p>
+        <p><span class="ann missing" data-id="calendar-view-edit">All users can view all calendars, but calendars can be edited only by administrators.</span></p>
+
+        <ol start="3">
+          <li><strong><span class="ann partial" data-id="communication">Communication</span></strong></li>
+        </ol>
+        <p><span class="ann partial" data-id="communication-purpose">This subsection supports online communication between partners and youth operators.</span></p>
+        <p>It includes:</p>
+        <ul>
+          <li><span class="ann partial" data-id="scheduled-calls">online communication tools for scheduled calls and meetings;</span></li>
+          <li><span class="ann missing" data-id="external-video">the possibility to embed external video-conferencing services (e.g. Google Meet);</span></li>
+          <li><span class="ann partial" data-id="basic-chat">basic chat functionalities for quick exchanges related to organization and coordination.</span></li>
+        </ul>
+        <p><span class="ann partial" data-id="communication-expansion">The communication tools are primarily intended for coordination between youth operators, educators, and partner organizations, and can be further expanded in later stages of the platform’s development.</span></p>
+
+        <h2>Section 3 Media</h2>
+        <ol>
+          <li><span class="ann partial" data-id="photo-folder">Photo (Folder)</span>
+            <ol type="a">
+              <li><span class="ann partial" data-id="photo-event1">Event 1 (Folder)</span>
+                <ol type="i">
+                  <li><span class="ann partial" data-id="photo1">Photo 1</span></li>
+                  <li><span class="ann partial" data-id="photo2">Photo 2</span></li>
+                  <li><span class="ann partial" data-id="photo-ecc">ecc</span></li>
+                </ol>
+              </li>
+              <li><span class="ann partial" data-id="photo-event2">Event 2 (Folder)</span>
+                <ol type="i">
+                  <li><span class="ann partial" data-id="photo-event2-1">Photo 1</span></li>
+                  <li><span class="ann partial" data-id="photo-event2-2">Photo 2</span></li>
+                  <li><span class="ann partial" data-id="photo-event2-ecc">ecc</span></li>
+                </ol>
+              </li>
+              <li><span class="ann partial" data-id="photo-events-ecc">Ecc (Folder)</span></li>
+            </ol>
+          </li>
+          <li><span class="ann partial" data-id="media-video-folder">Video (Folder)</span>
+            <ol type="a">
+              <li><span class="ann partial" data-id="video-event1">Event 1 (Folder)</span>
+                <ol type="i">
+                  <li><span class="ann partial" data-id="event-video1">Video 1</span></li>
+        <div class="page-break-label">Page 6</div>
+      </section>
+
+      <section class="page">
+                  <li><span class="ann partial" data-id="event-video2">Video 2</span></li>
+                  <li><span class="ann partial" data-id="event-video-ecc">ecc</span></li>
+                </ol>
+              </li>
+              <li><span class="ann partial" data-id="video-event2">Event 2 (Folder)</span>
+                <ol type="i">
+                  <li><span class="ann partial" data-id="event2-video1">Video 1</span></li>
+                  <li><span class="ann partial" data-id="event2-video2">Video 2</span></li>
+                  <li><span class="ann partial" data-id="event2-video-ecc">ecc</span></li>
+                </ol>
+              </li>
+              <li><span class="ann partial" data-id="video-events-ecc">Ecc (Folder)</span></li>
+            </ol>
+          </li>
+        </ol>
+        <div class="page-break-label">Page 7</div>
+      </section>
+    </main>
+
+    <aside class="sidebar" aria-live="polite">
+      <div class="side-head">
+        <h2>Validation</h2>
+      </div>
+      <div class="side-body" id="sideBody">
+        <p class="empty">Click underlined PDF text to see what is completed, missing, or problematic in the codebase.</p>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    const generic = {
+      fileManual: {
+        status: "Partial",
+        complete: "Generic nested folders and file upload/download exist.",
+        missing: "No domain-specific entity, seed, validation, or required hierarchy.",
+        evidence: "db/schema.ts folder/file; components/files/FileBrowserPanel.tsx; app/api/files/*"
+      },
+      mediaManual: {
+        status: "Partial",
+        complete: "Generic folders plus image/video preview can represent this manually.",
+        missing: "No dedicated Media section, event model, album metadata, or enforced structure.",
+        evidence: "components/dashboard/preview/ImagePreviewer.tsx; VideoPreviewer.tsx; folder/file schema"
+      },
+      calendarMissing: {
+        status: "Missing",
+        complete: "No matching implementation found.",
+        missing: "No calendar/event schema, API route, UI, event categories, admin-only edit workflow, or public visibility model.",
+        evidence: "db/schema.ts has no calendar/event table; repository search found no calendar feature."
+      }
+    };
+
+    const notes = {
+      "project-description": { status: "Partial", complete: "The platform has collaboration primitives: groups, files, meetings, chat, recordings, roles.", missing: "The PDF-specific music/orchestra/course model is mostly absent.", evidence: "db/schema.ts; app/api/room; app/api/files; app/api/chat" },
+      "aim": { status: "Partial", complete: "Remote collaboration exists via meetings, chat, and shared files.", missing: "No music composition/performance-specific data model.", evidence: "meeting, chatMessage, folder, file tables." },
+      "education": { status: "Partial", complete: "Online meeting, communication, file storage, and recordings exist.", missing: "No notes, no course management, no orchestra-led courses.", evidence: "app/api/recordings/route.ts; components/meetings; db/schema.ts" },
+      "goal": { status: "Partial", complete: "General collaboration is implemented.", missing: "Specific requirements of music education/orchestra performances are not represented as first-class concepts.", evidence: "No orchestra/repertoire/tune/instrument/course tables." },
+      "devices": { status: "Partial", complete: "Next.js web app and Expo app exist; responsive mobile layout exists.", missing: "Actual Android/iOS release status is not guaranteed by repository code.", evidence: "app/; expo-app/; hooks/useIsMobile.ts" },
+      "import-export": { status: "Partial", complete: "Upload, storage, download, preview exist for generic files.", missing: "No structured import/export, ZIP export, course export, or orchestra archive export.", evidence: "app/api/files/upload/route.ts; app/api/files/route.ts; lib/services/file-service.ts" },
+      "security-assumption": { status: "Problematic", complete: "Authentication and group authorization are implemented.", missing: "Application-level stored-data encryption is not evident; HTTPS is deployment-level.", evidence: "lib/auth.ts; lib/auth-helpers.ts; lib/s3-client.ts; prod.docker-compose.yml" },
+      "flex-scale": { status: "Partial", complete: "Dynamic translations and S3-compatible storage exist.", missing: "Scalability of in-memory room/WebSocket state needs multi-instance review; required language seed is not guaranteed.", evidence: "db/schema.ts language/translation; server.mjs; lib/room-store.ts" },
+      "record-auto": { status: "Problematic", complete: "RealtimeKit recordings can be listed, played, and downloaded.", missing: "UI states recordings are retained for 6 days, so 'at any time' is not met.", evidence: "app/api/recordings/route.ts; components/recordings/RecordingsPanel.tsx" },
+      "record-tags": { status: "Missing", complete: "Recordings can be associated to meetings through RealtimeKit/meeting sessions.", missing: "No tags, courses, or student assignment relations.", evidence: "types/recording.ts; db/schema.ts" },
+      "record-archive": { status: "Partial", complete: "Teacher recording panels exist.", missing: "No durable archive, student progress workflow, tags, notes, or analysis metadata.", evidence: "components/recordings/*" },
+      "courses": { status: "Missing", complete: "Admin can manage users/groups; users can upload files.", missing: "No course/task/student enrollment model.", evidence: "components/manage; db/schema.ts has no course/task tables." },
+      "course-repo": { status: "Missing", complete: "Generic group files and meeting recordings exist separately.", missing: "No course repository connecting files, recordings, scores, resources.", evidence: "folder/file and meetingSession are separate generic models." },
+      "quizzes": { status: "Missing", complete: "None found.", missing: "No quiz, survey, or interactive course element schema/routes/components.", evidence: "Repository search found no quiz/survey implementation." },
+      "built-chat": { status: "Partial", complete: "Meeting chat has history, reactions, WebSocket updates, rate limiting.", missing: "It is meeting-scoped, not a general youth-operator/organization communication space.", evidence: "components/chat/MeetChatPanel.tsx; app/api/chat/messages/route.ts; server.mjs" },
+      "forum": { status: "Missing", complete: "None found.", missing: "No forum/thread/post model or UI.", evidence: "db/schema.ts" },
+      "roles": { status: "Completed", complete: "User roles and group-member roles exist; admin/teacher/member checks are enforced.", missing: "The phrase mentions course permissions, but courses do not exist; permissions are group-based.", evidence: "db/schema.ts user.role/groupMember.role; lib/auth-helpers.ts" },
+      "admin-panel": { status: "Partial", complete: "Admin users/groups panel, role assignment, reset password exist.", missing: "User activity monitoring is not evident.", evidence: "components/manage/*; app/api/admin/users/*" },
+      "https-jwt": { status: "Problematic", complete: "Better Auth sessions and production HTTPS URL config exist.", missing: "JWT-specific session security is not evident; HTTPS depends on deployment/reverse proxy.", evidence: "lib/auth.ts; prod.docker-compose.yml" },
+      "encrypted-data": { status: "Problematic", complete: "API access control protects files and data.", missing: "No application-level encryption for stored text/multimedia found.", evidence: "lib/s3-client.ts stores/retrieves objects without app encryption." },
+      "access-levels": { status: "Partial", complete: "Admin, group teacher, group member checks exist.", missing: "No per-file/per-folder/custom resource access levels.", evidence: "lib/auth-helpers.ts" },
+      "platform-structure": { status: "Partial", complete: "Browser app, Expo app, responsive layouts exist.", missing: "Exact PDF platform flow is not implemented.", evidence: "app/; expo-app/; dashboard components" },
+      "browser": { status: "Completed", complete: "Next.js browser app exists.", missing: "No issue for this specific line.", evidence: "package.json; app/" },
+      "android": { status: "Partial", complete: "Expo mobile app exists; dashboard can show Android APK link if configured.", missing: "No proof APK is built/published from code alone.", evidence: "expo-app/; NEXT_PUBLIC_ANDROID_APK_URL in DashboardSidebar.tsx" },
+      "ios": { status: "Partial", complete: "Expo app is cross-platform; iOS publishing docs exist.", missing: "No proof of App Store-ready release.", evidence: "expo-app/; PUBLISH_IOS.md" },
+      "mobile-visual": { status: "Partial", complete: "Mobile-specific dashboard/sidebar behavior exists.", missing: "Not all PDF-specific pages exist, so they cannot be mobile-adapted.", evidence: "useIsMobile; DashboardGroupPage" },
+      "team-hardware": { status: "Missing", complete: "Docker/prod config exists.", missing: "Team/hardware planning is not represented as code requirement.", evidence: "docker-compose.yml; prod.docker-compose.yml" },
+      "access-page": { status: "Missing", complete: "Login/register pages exist.", missing: "No public PDF-style access page.", evidence: "app/(app)/login/page.tsx; app/(app)/register/page.tsx" },
+      "no-login": { status: "Missing", complete: "Public meeting guest join exists only for public meetings.", missing: "Dashboard/group/orchestra material browsing requires authentication.", evidence: "middleware.ts redirects /dashboard to /login." },
+      "teacher-login": { status: "Missing", complete: "Teacher/admin authorization exists for some write operations.", missing: "Login is required for all dashboard users; normal group members can upload.", evidence: "middleware.ts; requireGroupUploadAccess" },
+      "languages": { status: "Partial", complete: "Dynamic languages and translation editor exist.", missing: "The five required languages are not guaranteed in code/seed fallback.", evidence: "db/schema.ts language/translation; db/seed-translations.ts" },
+      "choose-orchestra": { status: "Partial", complete: "Groups can approximate orchestras.", missing: "No public chooser after language selection.", evidence: "DashboardSidebar group select" },
+      "language-to-orchestra": { status: "Partial", complete: "Language selector and group selector both exist.", missing: "They are not sequenced as language-first public onboarding.", evidence: "AppHeader LanguageSelector; DashboardSidebar" },
+      "orchestra-names": { status: "Missing", complete: "Groups are admin-created.", missing: "No fixed seed/code for Emilla MoltiMondi, Riborquestra, Cité De La Musique.", evidence: "group table generic; seed files do not establish required public chooser." },
+      "orchestra-page": { status: "Missing", complete: "Authenticated group dashboard exists.", missing: "No orchestra page matching the PDF.", evidence: "app/(app)/dashboard/[groupId]/page.tsx" },
+      "orchestra-sections": { status: "Missing", complete: "Dashboard has files, meetings, translations.", missing: "No Repertoires/Calendar/Media fixed sections.", evidence: "lib/dashboard-url.ts; DashboardSidebar navItems" },
+      "section-repertoires": { status: "Missing", complete: "Generic files tab exists.", missing: "No dedicated Repertoires section.", evidence: "Dashboard tabs: files/meetings/translations." },
+      "section-calendar": { ...generic.calendarMissing },
+      "section-media": { status: "Missing", complete: "Generic files can contain media.", missing: "No dedicated Media section.", evidence: "Dashboard tabs do not include Media." },
+      "rep-root": { ...generic.fileManual },
+      "rep-a": { ...generic.fileManual },
+      "rep-b": { ...generic.fileManual },
+      "rep-c": { ...generic.fileManual },
+      "rep-etc": { ...generic.fileManual },
+      "rep-folder": { ...generic.fileManual },
+      "tune-a": { ...generic.fileManual },
+      "tune-b": { ...generic.fileManual },
+      "tune-etc": { ...generic.fileManual },
+      "tune-structure": { ...generic.fileManual },
+      "sheet-folder": { ...generic.fileManual },
+      "sheet-singers": { status: "Missing", complete: "Files can be named manually.", missing: "No instrument/singer score model or validation.", evidence: "db/schema.ts has no instrument/score entity." },
+      "sheet-guitars": { status: "Missing", complete: "Files can be named manually.", missing: "No instrument-specific sheet music model.", evidence: "db/schema.ts" },
+      "sheet-piano": { status: "Missing", complete: "Files can be named manually.", missing: "No instrument-specific sheet music model.", evidence: "db/schema.ts" },
+      "sheet-each": { status: "Missing", complete: "Files can be named manually.", missing: "No instrument taxonomy or completeness rule.", evidence: "db/schema.ts" },
+      "audio-folder": { ...generic.fileManual },
+      "general-audio": { status: "Partial", complete: "Audio upload/preview exists.", missing: "No 'general audio' category field.", evidence: "AudioPreviewer; file.mimeType" },
+      "additional-audio": { status: "Partial", complete: "Audio upload/preview exists.", missing: "No 'additional audio' category field.", evidence: "AudioPreviewer; file.mimeType" },
+      "video-folder": { ...generic.fileManual },
+      "video-piano": { status: "Missing", complete: "Video upload/preview exists.", missing: "No piano comping video category.", evidence: "VideoPreviewer; file.mimeType only." },
+      "video-guitar": { status: "Missing", complete: "Video upload/preview exists.", missing: "No guitar chords video category.", evidence: "VideoPreviewer; file.mimeType only." },
+      "video-singers": { status: "Missing", complete: "Video upload/preview exists.", missing: "No singers video category.", evidence: "VideoPreviewer; file.mimeType only." },
+      "calendar-purpose": { ...generic.calendarMissing },
+      "general-calendar": { ...generic.calendarMissing },
+      "calendar-overview": { ...generic.calendarMissing },
+      "mobilities": { ...generic.calendarMissing },
+      "transnational-meetings": { ...generic.calendarMissing },
+      "shared-workshops": { ...generic.calendarMissing },
+      "milestones": { ...generic.calendarMissing },
+      "calendar-admin": { ...generic.calendarMissing },
+      "chosen-calendar": { ...generic.calendarMissing },
+      "orchestra-calendar-purpose": { ...generic.calendarMissing },
+      "calendar-depends": { ...generic.calendarMissing },
+      "rehearsals": { ...generic.calendarMissing },
+      "local-workshops": { ...generic.calendarMissing },
+      "concerts": { ...generic.calendarMissing },
+      "prep-phases": { ...generic.calendarMissing },
+      "calendar-independent": { ...generic.calendarMissing },
+      "calendar-view-edit": { ...generic.calendarMissing },
+      "communication": { status: "Partial", complete: "Internal meetings and chat exist.", missing: "Not integrated with calendar or orchestra partner coordination workflow.", evidence: "MeetingsPanel; MeetChatPanel" },
+      "communication-purpose": { status: "Partial", complete: "Meeting communication exists.", missing: "No partner/youth-operator coordination space outside meetings.", evidence: "chatMessage is meeting/group-scoped." },
+      "scheduled-calls": { status: "Partial", complete: "Meeting creation/join exists.", missing: "No scheduled call/calendar event fields.", evidence: "meeting table has createdAt but no scheduled date." },
+      "external-video": { status: "Missing", complete: "Internal RealtimeKit meeting flow exists.", missing: "No Google Meet/external video embed found.", evidence: "Repository search found no Google Meet integration." },
+      "basic-chat": { status: "Partial", complete: "Meeting chat exists.", missing: "Not standalone organization/calendar chat.", evidence: "MeetChatPanel; ChatProvider" },
+      "communication-expansion": { status: "Partial", complete: "Current architecture can be extended.", missing: "PDF-intended coordination tools are not fully implemented.", evidence: "Current scope is meetings/chat only." },
+      "photo-folder": { ...generic.mediaManual },
+      "photo-event1": { ...generic.mediaManual },
+      "photo1": { ...generic.mediaManual },
+      "photo2": { ...generic.mediaManual },
+      "photo-ecc": { ...generic.mediaManual },
+      "photo-event2": { ...generic.mediaManual },
+      "photo-event2-1": { ...generic.mediaManual },
+      "photo-event2-2": { ...generic.mediaManual },
+      "photo-event2-ecc": { ...generic.mediaManual },
+      "photo-events-ecc": { ...generic.mediaManual },
+      "media-video-folder": { ...generic.mediaManual },
+      "video-event1": { ...generic.mediaManual },
+      "event-video1": { ...generic.mediaManual },
+      "event-video2": { ...generic.mediaManual },
+      "event-video-ecc": { ...generic.mediaManual },
+      "video-event2": { ...generic.mediaManual },
+      "event2-video1": { ...generic.mediaManual },
+      "event2-video2": { ...generic.mediaManual },
+      "event2-video-ecc": { ...generic.mediaManual },
+      "video-events-ecc": { ...generic.mediaManual }
+    };
+
+    const sideBody = document.getElementById("sideBody");
+    const clearButton = document.getElementById("clearSelection");
+
+    function showNote(el) {
+      document.querySelectorAll(".ann.active").forEach((node) => node.classList.remove("active"));
+      el.classList.add("active");
+      const note = notes[el.dataset.id] || {
+        status: "Partial",
+        complete: "Generic platform behavior may cover this partially.",
+        missing: "No exact mapped validation note was defined.",
+        evidence: "Manual review required."
+      };
+      sideBody.innerHTML = `
+        <span class="pill ${note.status}">${note.status}</span>
+        <h3>PDF text</h3>
+        <p>${el.textContent.trim()}</p>
+        <h3>Actually completed</h3>
+        <p>${note.complete}</p>
+        <h3>Not completed / problematic</h3>
+        <p>${note.missing}</p>
+        <h3>Code evidence</h3>
+        <p>${note.evidence}</p>
+      `;
+    }
+
+    document.querySelectorAll(".ann").forEach((el) => {
+      el.addEventListener("click", (event) => {
+        event.preventDefault();
+        showNote(el);
+      });
+    });
+
+    clearButton.addEventListener("click", () => {
+      document.querySelectorAll(".ann.active").forEach((node) => node.classList.remove("active"));
+      sideBody.innerHTML = '<p class="empty">Click underlined PDF text to see what is completed, missing, or problematic in the codebase.</p>';
+    });
+  </script>
+</body>
+</html>
