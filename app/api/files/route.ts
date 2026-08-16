@@ -6,9 +6,9 @@ import { meeting } from "@/db/schema";
 import { requireGroupMember, requireGroupTeacher } from "@/lib/auth-helpers";
 import {
   deleteFileById,
+  getFileStream,
   listGroupFiles,
   parseFileId,
-  readFileById,
   renameFileById,
 } from "@/lib/services/file-service";
 
@@ -41,16 +41,21 @@ export async function GET(req: NextRequest) {
     const { error } = await requireGroupMember(groupId, session);
     if (error) return error;
 
-    const loaded = await readFileById(id);
+    const download = searchParams.get("download") === "true";
+    const loaded = await getFileStream(id, req.headers.get("range") ?? undefined);
     if (!loaded) return NextResponse.json({ error: "File not found" }, { status: 404 });
 
-    const download = searchParams.get("download") === "true";
-    return new NextResponse(new Uint8Array(loaded.buffer), {
-      headers: {
-        "Content-Type": loaded.mimeType,
-        "Content-Length": String(loaded.buffer.length),
-        "Content-Disposition": `${download ? "attachment" : "inline"}; filename="${loaded.filename}"`,
-      },
+    const headers = new Headers({
+      "Accept-Ranges": "bytes",
+      "Content-Disposition": `${download ? "attachment" : "inline"}; filename="${loaded.filename}"`,
+      "Content-Length": String(loaded.contentLength),
+      "Content-Type": loaded.mimeType,
+    });
+    if (loaded.contentRange) headers.set("Content-Range", loaded.contentRange);
+
+    return new NextResponse(loaded.body, {
+      status: loaded.contentRange ? 206 : 200,
+      headers,
     });
   }
 

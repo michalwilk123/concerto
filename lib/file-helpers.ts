@@ -41,7 +41,7 @@ export function sanitizeFileName(name: string): string {
   return name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 200);
 }
 
-const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50MB
+export const MAX_FILE_SIZE = 1024 * 1024 * 1024; // 1 GiB
 
 export function validateFileSize(size: number): boolean {
   return size <= MAX_FILE_SIZE;

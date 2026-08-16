@@ -3,21 +3,23 @@ import { requireGroupUploadAccess } from "@/lib/auth-helpers";
 import { uploadGroupFile } from "@/lib/services/file-service";
 
 export async function POST(req: NextRequest) {
-  const formData = await req.formData();
-  const groupId = formData.get("groupId") as string | null;
-  const uploadedFile = formData.get("file") as File | null;
-  const folderId = formData.get("folderId") as string | null;
+  const groupId = req.nextUrl.searchParams.get("groupId");
+  const filename = req.nextUrl.searchParams.get("filename");
+  const folderId = req.nextUrl.searchParams.get("folderId");
 
   if (!groupId) return NextResponse.json({ error: "groupId is required" }, { status: 400 });
+  if (!filename) return NextResponse.json({ error: "filename is required" }, { status: 400 });
+  if (!req.body) return NextResponse.json({ error: "No file provided" }, { status: 400 });
 
   const { error, session } = await requireGroupUploadAccess(groupId);
   if (error) return error;
 
-  if (!uploadedFile) return NextResponse.json({ error: "No file provided" }, { status: 400 });
-
   try {
+    const contentLength = req.headers.get("content-length");
     const fileDoc = await uploadGroupFile({
-      file: uploadedFile,
+      body: req.body,
+      filename,
+      size: contentLength ? Number(contentLength) : undefined,
       groupId,
       folderId,
       uploadedById: session!.user.id,

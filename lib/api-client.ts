@@ -348,14 +348,16 @@ export const filesApi = {
     groupId: string;
     folderId?: string | null;
   }): Promise<FileWithUrl> {
-    const formData = new FormData();
-    formData.append("file", params.file);
-    formData.append("groupId", params.groupId);
-    if (params.folderId) formData.append("folderId", params.folderId);
+    const searchParams = new URLSearchParams({
+      filename: params.file.name,
+      groupId: params.groupId,
+    });
+    if (params.folderId) searchParams.set("folderId", params.folderId);
 
-    const response = await fetch("/api/files/upload", {
+    const response = await fetch(`/api/files/upload?${searchParams}`, {
       method: "POST",
-      body: formData,
+      headers: { "Content-Type": params.file.type || "application/octet-stream" },
+      body: params.file,
     });
 
     if (!response.ok) {
@@ -478,14 +480,16 @@ export const meetingFilesApi = {
     file: File;
     folderId?: string | null;
   }): Promise<FileWithUrl> {
-    const formData = new FormData();
-    formData.append("meetingId", params.meetingId);
-    formData.append("file", params.file);
-    if (params.folderId) formData.append("folderId", params.folderId);
+    const searchParams = new URLSearchParams({
+      filename: params.file.name,
+      meetingId: params.meetingId,
+    });
+    if (params.folderId) searchParams.set("folderId", params.folderId);
 
-    const response = await fetch("/api/meeting-files", {
+    const response = await fetch(`/api/meeting-files?${searchParams}`, {
       method: "POST",
-      body: formData,
+      headers: { "Content-Type": params.file.type || "application/octet-stream" },
+      body: params.file,
     });
     if (!response.ok) {
       const error = await response.json();

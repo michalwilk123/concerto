@@ -248,7 +248,13 @@ test("uploadGroupFile: stores file in S3 and creates DB record with uploadedById
 
   try {
     // uploadedById is nullable (no FK violation with null)
-    const result = await uploadGroupFile({ file: fileObj, groupId, uploadedById: null });
+    const result = await uploadGroupFile({
+      body: fileObj.stream(),
+      filename: fileObj.name,
+      size: fileObj.size,
+      groupId,
+      uploadedById: null,
+    });
 
     const expectedKey = `${groupId}/hello.txt`;
     assert.equal(result.id, expectedKey);
@@ -271,10 +277,23 @@ test("uploadGroupFile: rejects duplicate filename with 'already exists' error", 
   const fileObj = () => new File([Buffer.from("data")], "dup.txt", { type: "text/plain" });
 
   try {
-    await uploadGroupFile({ file: fileObj(), groupId });
+    const firstFile = fileObj();
+    await uploadGroupFile({
+      body: firstFile.stream(),
+      filename: firstFile.name,
+      size: firstFile.size,
+      groupId,
+    });
 
+    const duplicateFile = fileObj();
     await assert.rejects(
-      () => uploadGroupFile({ file: fileObj(), groupId }),
+      () =>
+        uploadGroupFile({
+          body: duplicateFile.stream(),
+          filename: duplicateFile.name,
+          size: duplicateFile.size,
+          groupId,
+        }),
       /already exists/,
     );
   } finally {

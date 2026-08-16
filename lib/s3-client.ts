@@ -1,5 +1,6 @@
 import { createReadStream } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
+import { Readable as NodeReadable, type Readable } from "node:stream";
 import {
   CopyObjectCommand,
   DeleteObjectCommand,
@@ -35,12 +36,6 @@ interface FakeObject {
 }
 
 const fakeStore = new Map<string, FakeObject>();
-
-async function fakeReadBytes(obj: FakeObject): Promise<Buffer> {
-  if (obj.buffer) return obj.buffer;
-  if (obj.filePath) return readFile(obj.filePath);
-  return Buffer.alloc(0);
-}
 
 let _client: S3Client | null = null;
 
@@ -84,14 +79,66 @@ export async function putObject(key: string, body: Buffer | Uint8Array, contentT
   );
 }
 
-export async function getObject(key: string): Promise<Buffer> {
+export async function uploadStreamObject(key: string, body: Readable, contentType: string) {
+  if (shouldStubS3()) {
+    const chunks: Buffer[] = [];
+    for await (const chunk of body) chunks.push(Buffer.from(chunk));
+    const buffer = Buffer.concat(chunks);
+    fakeStore.set(key, {
+      buffer,
+      size: buffer.byteLength,
+      contentType,
+      lastModified: new Date(),
+    });
+    console.log(`[e2e-stub] s3-client.uploadStreamObject(${key}) — stored in memory, no R2 call`);
+    return;
+  }
+
+  const upload = new Upload({
+    client: client(),
+    queueSize: 4,
+    partSize: 8 * 1024 * 1024,
+    params: {
+      Bucket: bucket(),
+      Key: key,
+      Body: body,
+      ContentType: contentType,
+    },
+  });
+  await upload.done();
+}
+
+export interface ObjectStream {
+  body: ReadableStream<Uint8Array>;
+  contentLength: number;
+  contentRange?: string;
+  contentType?: string;
+}
+
+export async function getObjectStream(key: string, range?: string): Promise<ObjectStream> {
   if (shouldStubS3()) {
     const obj = fakeStore.get(key);
     if (!obj) throw new Error(`[e2e-stub] s3-client.getObject(${key}): no such fake object`);
-    return fakeReadBytes(obj);
+    let body: Readable;
+    if (obj.buffer) body = NodeReadable.from(obj.buffer);
+    else if (obj.filePath) body = createReadStream(obj.filePath);
+    else throw new Error(`[e2e-stub] s3-client.getObject(${key}): object has no body`);
+    return {
+      body: NodeReadable.toWeb(body) as ReadableStream<Uint8Array>,
+      contentLength: obj.size,
+      contentType: obj.contentType,
+    };
   }
-  const res = await client().send(new GetObjectCommand({ Bucket: bucket(), Key: key }));
-  return Buffer.from(await res.Body!.transformToByteArray());
+  const res = await client().send(
+    new GetObjectCommand({ Bucket: bucket(), Key: key, Range: range }),
+  );
+  if (!res.Body) throw new Error(`S3 returned an empty body for ${key}`);
+  return {
+    body: res.Body.transformToWebStream(),
+    contentLength: res.ContentLength ?? 0,
+    contentRange: res.ContentRange,
+    contentType: res.ContentType,
+  };
 }
 
 // Streams a (potentially multi-GB) file from disk to R2 via multipart upload

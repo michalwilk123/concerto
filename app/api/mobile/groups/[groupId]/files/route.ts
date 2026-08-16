@@ -20,17 +20,22 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ gro
   const { error, session: validated } = await requireGroupUploadAccess(groupId, session);
   if (error) return error;
 
-  const formData = await req.formData();
-  const file = formData.get("file") as File | null;
-  if (!file) {
+  const filename = req.nextUrl.searchParams.get("filename");
+  if (!filename) {
+    return NextResponse.json({ error: "filename is required" }, { status: 400 });
+  }
+  if (!req.body) {
     return NextResponse.json({ error: "File is required" }, { status: 400 });
   }
 
-  const folderId = (formData.get("folderId") as string) || null;
+  const folderId = req.nextUrl.searchParams.get("folderId");
 
   try {
+    const contentLength = req.headers.get("content-length");
     const result = await uploadGroupFile({
-      file,
+      body: req.body,
+      filename,
+      size: contentLength ? Number(contentLength) : undefined,
       groupId,
       folderId,
       uploadedById: validated.user.id,

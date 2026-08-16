@@ -59,18 +59,23 @@ export async function POST(
   const { error } = await requireGroupMember(context.groupId, session);
   if (error) return error;
 
-  const formData = await req.formData();
-  const file = formData.get("file") as File | null;
-  if (!file) {
+  const filename = req.nextUrl.searchParams.get("filename");
+  if (!filename) {
+    return NextResponse.json({ error: "filename is required" }, { status: 400 });
+  }
+  if (!req.body) {
     return NextResponse.json({ error: "File is required" }, { status: 400 });
   }
 
-  const explicitFolderId = (formData.get("folderId") as string) || null;
+  const explicitFolderId = req.nextUrl.searchParams.get("folderId");
 
   try {
+    const contentLength = req.headers.get("content-length");
     const folderId = explicitFolderId ?? (await getOrCreateMeetingFolder(meetingId)).folderId;
     const result = await uploadGroupFile({
-      file,
+      body: req.body,
+      filename,
+      size: contentLength ? Number(contentLength) : undefined,
       groupId: context.groupId,
       folderId,
       uploadedById: session.user.id,

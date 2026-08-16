@@ -65,13 +65,13 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const formData = await req.formData();
-  const meetingId = formData.get("meetingId") as string | null;
-  const uploadedFile = formData.get("file") as File | null;
-  const explicitFolderId = (formData.get("folderId") as string | null) || null;
+  const meetingId = req.nextUrl.searchParams.get("meetingId");
+  const filename = req.nextUrl.searchParams.get("filename");
+  const explicitFolderId = req.nextUrl.searchParams.get("folderId");
 
   if (!meetingId) return NextResponse.json({ error: "meetingId is required" }, { status: 400 });
-  if (!uploadedFile) return NextResponse.json({ error: "No file provided" }, { status: 400 });
+  if (!filename) return NextResponse.json({ error: "filename is required" }, { status: 400 });
+  if (!req.body) return NextResponse.json({ error: "No file provided" }, { status: 400 });
 
   const context = await getMeetingFolderContext(meetingId);
   if (!context) return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
@@ -80,9 +80,12 @@ export async function POST(req: NextRequest) {
   if (error) return error;
 
   try {
+    const contentLength = req.headers.get("content-length");
     const folderId = explicitFolderId ?? (await getOrCreateMeetingFolder(meetingId)).folderId;
     const fileDoc = await uploadGroupFile({
-      file: uploadedFile,
+      body: req.body,
+      filename,
+      size: contentLength ? Number(contentLength) : undefined,
       groupId: context.groupId,
       folderId,
       uploadedById: session?.user.id ?? null,

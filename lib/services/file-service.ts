@@ -1,15 +1,25 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { file as fileTable, user } from "@/db/schema";
-import { getMimeFromExtension, sanitizeFileName, validateFileSize } from "@/lib/file-helpers";
+import {
+  getMimeFromExtension,
+  MAX_FILE_SIZE,
+  sanitizeFileName,
+  validateFileSize,
+} from "@/lib/file-helpers";
+import {
+  createSizeLimitedStream,
+  FileTooLargeError,
+  type FileUploadBody,
+} from "@/lib/file-upload-stream";
 import {
   copyObject,
   deleteObject,
-  getObject,
+  getObjectStream,
   headObject,
   listObjects,
   objectExists,
-  putObject,
+  uploadStreamObject,
 } from "@/lib/s3-client";
 import type { FileWithUrl } from "@/types/files";
 
@@ -87,29 +97,32 @@ export async function listGroupFiles(params: {
 }
 
 export async function uploadGroupFile(params: {
-  file: File;
+  body: FileUploadBody;
+  filename: string;
+  size?: number;
   groupId: string;
   folderId?: string | null;
   uploadedById?: string | null;
 }): Promise<FileWithUrl> {
-  if (!validateFileSize(params.file.size)) throw new Error("File too large (max 50MB)");
+  if (params.size !== undefined && !validateFileSize(params.size)) throw new FileTooLargeError();
 
-  const safeName = sanitizeFileName(params.file.name);
+  const safeName = sanitizeFileName(params.filename);
   const key = s3Key(params.groupId, params.folderId, safeName);
 
   if (await objectExists(key)) {
     throw new Error("A file with this name already exists");
   }
 
-  const buffer = Buffer.from(await params.file.arrayBuffer());
   const contentType = getMimeFromExtension(safeName);
-  await putObject(key, buffer, contentType);
+  const upload = createSizeLimitedStream(params.body, MAX_FILE_SIZE);
+  await uploadStreamObject(key, upload.stream, contentType);
+  const uploadedSize = upload.uploadedBytes();
 
   await db.insert(fileTable).values({
     id: key,
     name: safeName,
     mimeType: contentType,
-    size: buffer.length,
+    size: uploadedSize,
     groupId: params.groupId,
     folderId: params.folderId || null,
     meetingId: null,
@@ -120,7 +133,7 @@ export async function uploadGroupFile(params: {
     id: key,
     name: safeName,
     mimeType: contentType,
-    size: buffer.length,
+    size: uploadedSize,
     groupId: params.groupId,
     folderId: params.folderId || null,
     meetingId: null,
@@ -154,17 +167,25 @@ export function parseFileId(fileId: string): ParsedFileId | null {
   };
 }
 
-export async function readFileById(
+export async function getFileStream(
   fileId: string,
-): Promise<{ buffer: Buffer; filename: string; mimeType: string } | null> {
+  range?: string,
+): Promise<{
+  body: ReadableStream<Uint8Array>;
+  contentLength: number;
+  contentRange?: string;
+  mimeType: string;
+  filename: string;
+} | null> {
   const parsed = parseFileId(fileId);
   if (!parsed) return null;
-  try {
-    const buffer = await getObject(fileId);
-    return { buffer, filename: parsed.filename, mimeType: getMimeFromExtension(parsed.filename) };
-  } catch {
-    return null;
-  }
+  if (!(await headObject(fileId))) return null;
+  const object = await getObjectStream(fileId, range);
+  return {
+    ...object,
+    mimeType: object.contentType ?? getMimeFromExtension(parsed.filename),
+    filename: parsed.filename,
+  };
 }
 
 export async function deleteFileById(fileId: string): Promise<boolean> {

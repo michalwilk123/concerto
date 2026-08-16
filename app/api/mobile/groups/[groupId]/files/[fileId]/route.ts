@@ -3,7 +3,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { file as fileTable } from "@/db/schema";
 import { requireGroupMember } from "@/lib/auth-helpers";
-import { readFileById } from "@/lib/services/file-service";
+import { getFileStream } from "@/lib/services/file-service";
 import { getSessionFromRequest } from "../../../../auth";
 
 export async function GET(
@@ -27,15 +27,21 @@ export async function GET(
     return NextResponse.json({ error: "File not found" }, { status: 404 });
   }
 
-  const result = await readFileById(decodedFileId);
-  if (!result) {
+  const loaded = await getFileStream(decodedFileId, req.headers.get("range") ?? undefined);
+  if (!loaded) {
     return NextResponse.json({ error: "File not found" }, { status: 404 });
   }
 
-  return new NextResponse(new Uint8Array(result.buffer), {
-    headers: {
-      "Content-Type": result.mimeType,
-      "Content-Disposition": `attachment; filename="${result.filename}"`,
-    },
+  const headers = new Headers({
+    "Accept-Ranges": "bytes",
+    "Content-Disposition": `attachment; filename="${loaded.filename}"`,
+    "Content-Length": String(loaded.contentLength),
+    "Content-Type": loaded.mimeType,
+  });
+  if (loaded.contentRange) headers.set("Content-Range", loaded.contentRange);
+
+  return new NextResponse(loaded.body, {
+    status: loaded.contentRange ? 206 : 200,
+    headers,
   });
 }
