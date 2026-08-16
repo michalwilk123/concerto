@@ -15,6 +15,15 @@ export function pad2(n: number): string {
   return String(n).padStart(2, "0");
 }
 
+/** Index of the selected day's agenda section, or the next section after it.
+ *  Agenda section keys are sorted ascending before this helper is called. */
+export function findAgendaSectionIndex(
+  sectionDays: readonly string[],
+  selectedDay: string,
+): number {
+  return sectionDays.findIndex((day) => day >= selectedDay);
+}
+
 /** "YYYY-MM-DD" for a UTC instant read in the DEVICE's local timezone. */
 export function getLocalDayKey(date: Date): string {
   return new Intl.DateTimeFormat("en-CA", {

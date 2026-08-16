@@ -9,6 +9,7 @@ import { calendarApi } from "@/lib/api";
 import { colorForOccurrence } from "@/lib/calendar-colors";
 import {
   coveredDayKeys,
+  findAgendaSectionIndex,
   formatDayKey,
   formatTimeLocal,
   getMonthWindow,
@@ -21,6 +22,7 @@ import type { CalendarOccurrence } from "@/lib/types";
 
 interface DayMarking {
   marked?: boolean;
+  selected?: boolean;
   dots?: { key: string; color: string }[];
 }
 
@@ -41,6 +43,9 @@ export default function CalendarScreen() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<CalendarOccurrence | null>(null);
+  const [selectedDay, setSelectedDay] = useState<{ dayKey: string } | null>(null);
+  const listRef = useRef<SectionList<CalendarOccurrence, AgendaSection>>(null);
+  const pendingScrollRef = useRef<{ sectionIndex: number; itemIndex: number } | null>(null);
 
   const window = useMemo(() => getMonthWindow(year, month), [year, month]);
 
@@ -84,6 +89,7 @@ export default function CalendarScreen() {
 
   const handleMonthChange = useCallback((date: DateData) => {
     setVisibleMonth({ year: date.year, month: date.month });
+    pendingScrollRef.current = null;
   }, []);
 
   const markedDates = useMemo(() => {
@@ -100,8 +106,11 @@ export default function CalendarScreen() {
         marked[day] = entry;
       }
     }
+    if (selectedDay) {
+      marked[selectedDay.dayKey] = { ...(marked[selectedDay.dayKey] ?? {}), selected: true };
+    }
     return marked;
-  }, [occurrences, window]);
+  }, [occurrences, selectedDay, window]);
 
   const sections = useMemo<AgendaSection[]>(() => {
     const monthPrefix = `${year}-${pad2(month)}`;
@@ -132,6 +141,37 @@ export default function CalendarScreen() {
       .map(([title, data]) => ({ title, data }));
   }, [occurrences, year, month, window]);
 
+  const scrollToDay = useCallback(
+    (dayKey: string) => {
+      const sectionIndex = findAgendaSectionIndex(
+        sections.map((section) => section.title),
+        dayKey,
+      );
+      if (sectionIndex === -1) {
+        pendingScrollRef.current = null;
+        listRef.current?.getScrollResponder()?.scrollToEnd({ animated: true });
+        return;
+      }
+
+      const location = { sectionIndex, itemIndex: 0 };
+      pendingScrollRef.current = location;
+      listRef.current?.scrollToLocation({ ...location, animated: true, viewPosition: 0 });
+    },
+    [sections],
+  );
+
+  const handleDayPress = useCallback((date: DateData) => {
+    setSelectedDay({ dayKey: date.dateString });
+  }, []);
+
+  useEffect(() => {
+    const visibleMonthPrefix = `${year}-${pad2(month)}`;
+    if (!selectedDay?.dayKey.startsWith(visibleMonthPrefix) || isLoading) return;
+
+    const frame = requestAnimationFrame(() => scrollToDay(selectedDay.dayKey));
+    return () => cancelAnimationFrame(frame);
+  }, [isLoading, month, scrollToDay, selectedDay, year]);
+
   return (
     <View style={styles.container}>
       {error && (
@@ -144,6 +184,8 @@ export default function CalendarScreen() {
 
       <Calendar
         current={`${year}-${pad2(month)}-01`}
+        firstDay={1}
+        onDayPress={handleDayPress}
         onMonthChange={handleMonthChange}
         markedDates={markedDates}
         markingType="multi-dot"
@@ -151,7 +193,12 @@ export default function CalendarScreen() {
         style={styles.calendar}
       />
 
+      <View style={styles.eventsHeader}>
+        <Typography variant="titleMd">Events</Typography>
+      </View>
+
       <SectionList
+        ref={listRef}
         sections={sections}
         keyExtractor={(item) => `${item.eventId}:${item.occurrenceStart}`}
         renderSectionHeader={({ section }) => (
@@ -206,6 +253,22 @@ export default function CalendarScreen() {
             </View>
           )
         }
+        onScrollToIndexFailed={({ index, averageItemLength }) => {
+          listRef.current?.getScrollResponder()?.scrollTo({
+            y: Math.max(0, index - 1) * averageItemLength,
+            animated: false,
+          });
+          setTimeout(() => {
+            const location = pendingScrollRef.current;
+            if (location) {
+              listRef.current?.scrollToLocation({
+                ...location,
+                animated: true,
+                viewPosition: 0,
+              });
+            }
+          }, 50);
+        }}
         stickySectionHeadersEnabled={false}
       />
 
@@ -238,6 +301,10 @@ const styles = StyleSheet.create({
   calendar: {
     borderBottomWidth: 1,
     borderBottomColor: colors.borderSubtle,
+  },
+  eventsHeader: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.lg,
   },
   list: {
     padding: spacing.lg,
