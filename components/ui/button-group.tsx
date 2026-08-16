@@ -216,7 +216,7 @@ export interface ButtonGroupProps {
   /** Responsive label behavior. Defaults to "container" for nav/segmented and "never" for toolbar. */
   collapse?: "container" | "never" | "icon";
   /** Container width below which icon items collapse to icon-only. Default "md" (~22rem). */
-  collapseAt?: "sm" | "md" | "lg";
+  collapseAt?: "sm" | "md" | "lg" | "xl";
   className?: string;
   "aria-label"?: string;
 }
@@ -229,6 +229,7 @@ const COLLAPSE_CLASS = {
   sm: "@max-[16rem]:hidden",
   md: "@max-[22rem]:hidden",
   lg: "@max-[28rem]:hidden",
+  xl: "@max-[34rem]:hidden",
 } as const;
 
 function isAccordion(item: ButtonGroupItem): item is ButtonGroupAccordionItem {
@@ -386,7 +387,9 @@ export const ButtonGroup = React.forwardRef<HTMLDivElement, ButtonGroupProps>(fu
         onClick={onClick}
         disabled={item.disabled || item.loading}
         title={name}
-        aria-label={visibleLabel ? undefined : name}
+        aria-label={
+          effectiveCollapse !== "never" && item.icon ? name : visibleLabel ? undefined : name
+        }
         role={singleSelect && variant === "segmented" ? "tab" : undefined}
         aria-selected={singleSelect && variant === "segmented" ? active : undefined}
         aria-current={variant === "nav" && active ? "page" : undefined}

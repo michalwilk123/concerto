@@ -21,6 +21,7 @@ interface SidebarProps {
   activeTab: SidebarTab;
   onTabChange: (tab: SidebarTab) => void;
   isOpen: boolean;
+  recordingControl?: React.ReactNode;
 }
 
 export default function Sidebar({
@@ -29,6 +30,7 @@ export default function Sidebar({
   activeTab,
   onTabChange,
   isOpen,
+  recordingControl,
 }: SidebarProps) {
   const { role, meetingId, groupId } = useRoomStore();
   const { t } = useTranslation();
@@ -65,6 +67,7 @@ export default function Sidebar({
       activeTab={activeTab}
       onTabChange={(tab) => onTabChange(tab as SidebarTab)}
       onClose={onClose}
+      headerAction={recordingControl}
       storageKey="meeting-sidebar-width"
     >
       {activeTab === "participants" && <ParticipantMenu participants={participants} />}

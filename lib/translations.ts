@@ -110,7 +110,7 @@ export const defaultTranslations: Record<string, string> = {
   "uploader.uploading": "Uploading...",
   "uploader.uploadFile": "Upload file",
   "uploader.dropOrClick": "Drop files here or click to upload",
-  "uploader.maxFileSize": "Max 50MB per file",
+  "uploader.maxFileSize": "Max 1GB per file",
   "uploader.uploadFailed": "Upload failed",
 
   // Dashboard meeting sidebar

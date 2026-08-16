@@ -24,6 +24,7 @@ interface ResizableSidebarProps {
   onTabChange: (tab: string) => void;
   onClose: () => void;
   children: React.ReactNode;
+  headerAction?: React.ReactNode;
   storageKey?: string;
 }
 
@@ -33,6 +34,7 @@ export function ResizableSidebar({
   onTabChange,
   onClose,
   children,
+  headerAction,
   storageKey = "sidebar-width",
 }: ResizableSidebarProps) {
   const { t } = useTranslation();
@@ -179,15 +181,22 @@ export function ResizableSidebar({
       <div
         style={{
           position: "relative",
+          display: "flex",
         }}
       >
+        {headerAction ? (
+          <div className="flex shrink-0 items-center border-b border-border bg-background px-1.5">
+            {headerAction}
+          </div>
+        ) : null}
         <ButtonGroup
           variant="segmented"
           grow
+          collapseAt={tabs.length >= 5 ? "xl" : "lg"}
           items={tabs}
           activeId={activeTab}
           onSelect={onTabChange}
-          className="rounded-none border-x-0 border-t-0 pr-10"
+          className="min-w-0 flex-1 rounded-none border-x-0 border-t-0 pr-10"
         />
         <IconButton
           variant="square"

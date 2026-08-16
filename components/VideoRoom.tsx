@@ -114,6 +114,17 @@ function RoomContent({
     toast.success(t("video.roomLinkCopied"));
   };
 
+  const recordingControl = canRecord ? (
+    <RtkRecordingToggle
+      meeting={meeting}
+      onRtkApiError={(event) => {
+        const detail = event?.detail;
+        const message = detail?.message || t("video.recordingStateFailed");
+        toast.error(message);
+      }}
+    />
+  ) : null;
+
   useEffect(() => {
     initialize(meetingId, participantName, role, groupId);
   }, [meetingId, participantName, role, groupId, initialize]);
@@ -280,16 +291,7 @@ function RoomContent({
                     }}
                   >
                     <RtkRecordingIndicator meeting={meeting} />
-                    {canRecord ? (
-                      <RtkRecordingToggle
-                        meeting={meeting}
-                        onRtkApiError={(event) => {
-                          const detail = event?.detail;
-                          const message = detail?.message || t("video.recordingStateFailed");
-                          toast.error(message);
-                        }}
-                      />
-                    ) : null}
+                    {isMobile ? recordingControl : null}
                   </div>
                 </div>
               </div>
@@ -395,6 +397,7 @@ function RoomContent({
                 activeTab={activeTab}
                 onTabChange={setActiveTab}
                 isOpen={sidebarOpen}
+                recordingControl={recordingControl}
               />
             )}
           </div>
